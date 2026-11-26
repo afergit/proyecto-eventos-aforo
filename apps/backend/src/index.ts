@@ -432,6 +432,71 @@ app.get('/api/v1/events/:eventId/telemetry', async (c) => {
 });
 
 // 7. Computer Vision Edge Check-Out (decrement capacity upon egress detection)
+app.post('/api/v1/vision/check-out', async (c) => {
+  const body = await c.req.json().catch(() => ({}));
+  const eventId = body.eventId || 'evt_demo_fest_2026';
+  const event = await globalEventRepository.findById(eventId);
+
+  if (!event) {
+    return c.json({ success: false, error: 'Event not found' }, 404);
+  }
+
+  let exitCount = body.count ? Math.max(1, Number(body.count)) : 1;
+  if (body.frameBase64) {
+    const buffer = Buffer.from(body.frameBase64, 'base64');
+    const detections = await detectExit(buffer);
+    exitCount = detections.length > 0 ? detections.length : 1;
+  }
+
+  const previousCapacity = event.currentCapacity;
+  const newCapacity = Math.max(0, event.currentCapacity - exitCount);
+  const updatedEvent = {
+    ...event,
+    currentCapacity: newCapacity
+  };
+
+  await globalEventRepository.updateEventOptimistic(updatedEvent, event.version);
+
+  const occupancyPercentage = Number(((newCapacity / event.totalCapacity) * 100).toFixed(2));
+  let alertLevel = 'NORMAL';
+  if (occupancyPercentage >= 90) alertLevel = 'CRITICAL_SATURATION';
+  else if (occupancyPercentage >= 80) alertLevel = 'WARNING_SATURATION';
+
+  // Broadcast live decrement through WebSocket via EventBus
+  emitEvent({
+    type: 'TICKET_SCANNED',
+    payload: {
+      eventId: event.id,
+      ticketId: `exit_${crypto.randomUUID().slice(0, 8)}`,
+      nationalId: body.nationalId || 'CAMERA_VISION_EXIT',
+      usedAt: new Date(),
+      currentCapacity: newCapacity,
+      totalCapacity: event.totalCapacity,
+      occupancyPercentage,
+      alertLevel: alertLevel as any
+    }
+  });
+
+  Logger.info(`Vision Camera Check-Out: -${exitCount} attendees. Current Capacity: ${newCapacity}/${event.totalCapacity}`, {
+    eventId: event.id,
+    exited: exitCount,
+    newCapacity
+  });
+
+  return c.json({
+    success: true,
+    data: {
+      eventId: event.id,
+      exitedCount: exitCount,
+      previousCapacity,
+      currentCapacity: newCapacity,
+      totalCapacity: event.totalCapacity,
+      occupancyPercentage,
+      alertLevel,
+      timestamp: new Date().toISOString()
+    }
+  });
+});
 
 const PORT = process.env.PORT || 4000;
 console.log(`Server starting on port ${PORT}...`);
