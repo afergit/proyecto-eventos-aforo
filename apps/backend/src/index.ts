@@ -40,8 +40,19 @@ app.use('*', async (c, next) => {
   }, traceId);
 });
 
-// AI routes (Fase 6)
+// AI routes (Phase 6)
 app.route('/api/v1', aiRouter);
+
+// Root informational endpoint providing service status and versioning
+app.get('/', (c) => {
+  return c.json({
+    name: 'API Sistema de Entradas y Aforo - TICS316',
+    version: '1.0.0',
+    status: 'online',
+    documentation: '/api/v1',
+    timestamp: new Date().toISOString()
+  });
+});
 
 // Health check endpoint
 app.get('/health', (c) => {
@@ -52,15 +63,9 @@ app.get('/health', (c) => {
     framework: 'Hono',
     timestamp: new Date().toISOString()
   });
-
-// AI routes (Fase 6)
-app.route('/api/v1', aiRouter);
 });
 
-// AI routes (Fase 6)
-app.route('/api/v1', aiRouter);
-
-// --- Rutas de Autenticación (Fase 2) ---
+// --- Authentication routes (Phase 2) ---
 app.post('/api/v1/auth/login', async (c) => {
   const body = await c.req.json().catch(() => ({}));
   const { email, password } = body;
@@ -69,15 +74,12 @@ app.post('/api/v1/auth/login', async (c) => {
     return c.json({ success: false, error: 'Email y contraseña requeridos.' }, 400);
   }
 
-  // Ejemplo de simulación de verificación con Bun.password
+  // Verification simulation with Bun.password
   const mockDbPasswordHash = await passwordHasher.hash('SuperSecret2026!');
   const isMatch = await passwordHasher.verify(password, mockDbPasswordHash);
 
   if (!isMatch || email !== 'admin@eventos.com') {
     Logger.warn('Intento de inicio de sesión fallido', { email });
-
-// AI routes (Fase 6)
-app.route('/api/v1', aiRouter);
     return c.json({ success: false, error: 'Credenciales inválidas.' }, 401);
   }
 
@@ -95,15 +97,9 @@ app.route('/api/v1', aiRouter);
       tokenType: 'Bearer'
     }
   });
-
-// AI routes (Fase 6)
-app.route('/api/v1', aiRouter);
 });
 
-// AI routes (Fase 6)
-app.route('/api/v1', aiRouter);
-
-// Ruta protegida con JWT Middleware
+// Protected route with JWT Middleware
 app.get('/api/v1/user/profile', authMiddleware, (c) => {
   const user = c.get('user');
   return c.json({
@@ -113,15 +109,9 @@ app.get('/api/v1/user/profile', authMiddleware, (c) => {
       message: 'Acceso autorizado mediante token JWT verificado.'
     }
   });
-
-// AI routes (Fase 6)
-app.route('/api/v1', aiRouter);
 });
 
-// AI routes (Fase 6)
-app.route('/api/v1', aiRouter);
-
-// Endpoint para subir comprobantes o imágenes con Azure Blob Storage
+// File upload endpoint using Azure Blob Storage
 app.post('/api/v1/storage/upload', authMiddleware, async (c) => {
   const body = await c.req.parseBody();
   const file = body['file'];
@@ -138,13 +128,7 @@ app.post('/api/v1/storage/upload', authMiddleware, async (c) => {
     success: true,
     data: result
   });
-
-// AI routes (Fase 6)
-app.route('/api/v1', aiRouter);
 });
-
-// AI routes (Fase 6)
-app.route('/api/v1', aiRouter);
 
 const PORT = process.env.PORT || 4000;
 console.log(`Server starting on port ${PORT}...`);

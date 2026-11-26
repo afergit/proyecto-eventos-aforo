@@ -1,0 +1,224 @@
+# Architecture Decision Record (ADR)
+**Proyecto:** Plataforma de Venta, Reventa Segura y Control de Aforo de Entradas a Eventos (Opción 5)  
+**Asignatura:** Diseño de Software (TICS316)  
+**Product Owner:** Prof. Nicolás Cenzano  
+
+---
+
+## ADR-001: Selección del Entorno de Ejecución Backend (Bun vs. Node.js)
+- **Estado:** Aceptado
+- **Fecha:** 2026-10-29
+- **Decisores:** Equipo de Arquitectura TICS316
+
+### Contexto
+El sistema requiere alto throughput en I/O para absorber compras masivas, WebSockets concurrentes de aforo y validación criptográfica de QRs bajo latencias sub-milisegundo.
+
+### Decisión
+Adoptar **Bun (v1.4+)** como runtime y test runner oficial (`bun test`).
+
+### Consecuencias
+- **Positivas:**
+  - Ejecución nativa de TypeScript sin transpiladores intermedios (como `ts-node` o `tsx`).
+  - Suite de pruebas ultrarrápida integrada (`bun test`) que reduce el tiempo de feedback en CI/CD a menos de un segundo.
+  - Soporte de alta velocidad para WebSockets nativos (`Bun.serve`).
+- **Trade-offs:**
+  - Requiere asegurar que el path en Windows esté enlazado adecuadamente.
+
+---
+
+## ADR-002: Framework Backend Minimalista y Tipado (Hono vs. Express / NestJS)
+- **Estado:** Aceptado
+- **Fecha:** 2026-10-29
+
+### Contexto
+Se requiere un framework que no introduzca sobrecarga de abstracción ni latencia en el enrutamiento para transacciones concurrentes.
+
+### Decisión
+Elegir **Hono**.
+
+### Justificación
+- Smart Router con complejidad O(1) o árboles de expresiones regulares precompiladas.
+- Soporte nativo para Web Standards (`Request`/`Response`), compatible con Bun, Node y Cloudflare Workers.
+- Facilidad para integrar middlewares OWASP como `secureHeaders` y CORS con sintaxis concisa.
+
+---
+
+## ADR-003: Clean Architecture y Monorepo
+- **Estado:** Aceptado
+- **Fecha:** 2026-10-29
+
+### Contexto
+El 70% de la calificación se basa en el proceso iterativo, modularidad y trazabilidad de arquitectura.
+
+### Decisión
+Estructurar el repositorio como Monorepo con separación estricta:
+- `packages/shared`: Modelos de dominio y contratos Zod compartidos.
+- `apps/backend`: Clean Architecture (Domain, Application, Infrastructure, Presentation).
+- `apps/frontend`: Next.js con Zustand para gestión de estado.
+
+---
+
+## ADR-004: Internacionalización Nativa Zero-External-API
+- **Estado:** Aceptado
+- **Fecha:** 2026-10-29
+
+### Contexto
+El requerimiento estipula soporte multilenguaje nativo sin APIs externas (para evitar latencias, costos por petición y puntos únicos de fallo).
+
+### Decisión
+Implementar un diccionario tipado en TypeScript administrado por un store reactivo con Zustand (`useI18nStore`), cargando traducciones en memoria con cero dependencias externas.
+
+---
+
+## ADR-005: Elección de Bun.password Nativo (Argon2id) vs. Librerías Externas (bcryptjs)
+- **Estado:** Aceptado
+- **Fecha:** 2026-10-29
+
+### Contexto
+Para mitigar ataques de fuerza bruta y diccionarios sobre contraseñas (OWASP A07:2021 - Identification and Authentication Failures), se requiere un algoritmo de derivación de claves resistente a ataques por hardware masivo (GPU/ASIC). Librerías en Node.js como `bcryptjs` sufren penalizaciones graves en JavaScript puro, mientras que `bcrypt` nativo añade problemas de compilación en C++.
+
+### Decisión
+Utilizar la API nativa `Bun.password.hash()` y `Bun.password.verify()` configurada con el algoritmo **Argon2id** (ganador del Password Hashing Competition), con costo de memoria de 64MB y salt criptográfico generado automáticamente por invocación.
+
+---
+
+## ADR-006: Estrategia de Almacenamiento Desacoplado con Azure Blob Storage y SAS Tokens
+- **Estado:** Aceptado
+- **Fecha:** 2026-10-29
+
+### Contexto
+Almacenar archivos binarios grandes (vouchers, PDFs de entradas o fotos de eventos) directamente en la base de datos relacional (BLOB/BYTEA) satura las copias de seguridad, agota la memoria del pool de conexiones e incrementa los costos de I/O de la BD.
+
+### Decisión
+Desacoplar el almacenamiento mediante **Azure Blob Storage** y emitir **SAS Tokens (Shared Access Signatures)** efímeros con permisos de solo lectura (`r`) y expiración acotada.
+
+---
+
+## ADR-007: Mitigación de Race Conditions mediante Optimistic Locking vs. Pessimistic Locking
+- **Estado:** Aceptado
+- **Fecha:** 2026-10-29
+
+### Contexto
+Durante eventos de alta demanda, miles de usuarios intentan adquirir los últimos asientos en el mismo milisegundo. Si dos transacciones leen `available_tickets = 1` simultáneamente, ambas podrían emitir una compra, generando **sobreventa (Overselling / Race Condition)**.
+
+### Decisión
+Implementar **Optimistic Concurrency Control (OCC)** utilizando una columna `version` entera en la tabla `events` combinada con reintentos con backoff exponencial y jitter:
+```sql
+UPDATE events 
+SET available_tickets = available_tickets - 1, version = version + 1
+WHERE id = $id AND version = $expectedVersion;
+```
+
+### Trade-offs y Justificación
+- **Pessimistic Locking (`SELECT ... FOR UPDATE`):** Bloquea las filas físicamente en la BD durante toda la transacción. Provoca acumulación de hilos en espera, saturación del pool de conexiones y riesgo de Deadlocks cuando el tráfico explota.
+- **Optimistic Locking (OCC):** No bloquea la base de datos para lecturas. Si una transacción detecta que la versión cambió (alguien más compró primero), aborta esa mutación específica y reintenta de inmediato o notifica al usuario sin degradar el throughput general.
+
+---
+
+## ADR-008: QRs Dinámicos Firmados con JWT y Nonce Anti-Replay
+- **Estado:** Aceptado
+- **Fecha:** 2026-10-29
+- **Decisores:** Equipo de Arquitectura TICS316
+- **Evidencia:** `apps/backend/src/infrastructure/security/qrService.ts`
+
+### Contexto
+Un QR estático impreso o compartido por captura de pantalla puede reutilizarse indefinidamente para ingresar al evento o para duplicar una entrada. El sistema necesita que cada comprobante de acceso sea verificable sin consultar una sesión de servidor y que pierda validez rápidamente si es filtrado.
+
+### Decisión
+Generar cada QR como un **JWT firmado** con los siguientes claims:
+- `sub`: identificador del ticket.
+- `aud`: identificador del evento.
+- `nonce`: UUID aleatorio por emisión, para evitar tokens idénticos reproducibles.
+- `exp`: expiración corta (300 segundos por defecto).
+
+La validación se realiza verificando firma y expiración con el mismo `JwtService` usado por la autenticación stateless.
+
+### Consecuencias
+- **Positivas:**
+  - Verificación sin estado ni consulta obligatoria a la base de datos.
+  - Ventana de replay reducida a la expiración del token.
+  - El `nonce` permite distinguir emisiones sucesivas de un mismo ticket.
+- **Trade-offs:**
+  - El reloj del lector y del servidor debe estar sincronizado.
+  - La rotación de la clave de firma debe coordinarse para no invalidar QRs vigentes.
+
+---
+
+## ADR-009: Reventa Atómica Antifraude con Control de Propiedad y Optimistic Locking
+- **Estado:** Aceptado
+- **Fecha:** 2026-10-29
+- **Decisores:** Equipo de Arquitectura TICS316
+- **Evidencia:** `apps/backend/src/domain/repositories/ticketRepository.ts`
+
+### Contexto
+La reventa de entradas introduce dos riesgos críticos: que un mismo ticket se transfiera a más de un comprador y que el vendedor siga usando el QR original después de venderlo. Ambos casos terminan en sobreventa o en un doble ingreso.
+
+### Decisión
+Modelar la reventa como una **transferencia atómica de propiedad**:
+- Solo el `ownerId` vigente puede iniciar la transferencia.
+- La operación se confirma con **Optimistic Locking** sobre la versión del ticket.
+- Al transferir, se incrementa la versión, se registra el nuevo dueño y se invalida el QR anterior emitiendo un `nonce` nuevo.
+- La operación se rechaza si el ticket no está en estado `ISSUED` o si ya fue utilizado.
+
+### Consecuencias
+- **Positivas:**
+  - Un ticket tiene un único dueño válido en todo momento.
+  - El QR del vendedor deja de ser válido tras la transferencia.
+  - La trazabilidad queda en el historial de versiones del ticket.
+- **Trade-offs:**
+  - Requiere que el repositorio de tickets implemente la transacción y el control de versión; el contrato existe, pero la implementación persistente está pendiente de cablear.
+  - Los conflictos de concurrencia deben reintentarse o informarse al usuario.
+
+---
+
+## ADR-010: Arquitectura Event-Driven y WebSockets para Aforo en Vivo
+- **Estado:** Aceptado
+- **Fecha:** 2026-10-29
+- **Decisores:** Equipo de Arquitectura TICS316
+- **Evidencia:** `apps/backend/src/infrastructure/eventBus.ts`
+
+### Contexto
+El aforo en vivo cambia con cada check-in. Consultar por polling genera latencia, tráfico innecesario y una experiencia pobre para el organizador, especialmente en eventos masivos.
+
+### Decisión
+Publicar eventos de dominio internos mediante un **EventBus** desacoplado:
+- El check-in emite `TICKET_SCANNED` con `eventId`, `ticketId`, `usedAt` y `currentCapacity`.
+- Los consumidores (WebSocket, métricas, auditoría) se suscriben sin conocer al emisor.
+- La capa WebSocket retransmite el evento a los clientes suscritos al evento correspondiente.
+- En producción, el `EventEmitter` en memoria se reemplaza por **Redis Pub/Sub** para escalar horizontalmente.
+
+### Consecuencias
+- **Positivas:**
+  - Baja latencia y menor carga frente al polling.
+  - Bajo acoplamiento entre check-in y presentación.
+  - El bus en memoria es suficiente para una sola instancia y para pruebas.
+- **Trade-offs:**
+  - `EventEmitter` no comparte eventos entre procesos; se necesita Redis Pub/Sub al escalar.
+  - El servidor WebSocket y la suscripción por evento están pendientes de implementación y pruebas.
+
+---
+
+## ADR-011: Ecosistema de IA con Adaptadores Agnósticos y Degradación Controlada
+- **Estado:** Aceptado
+- **Fecha:** 2026-10-30
+- **Decisores:** Equipo de Arquitectura TICS316
+- **Evidencia:** `apps/backend/src/ai/rootAgent.ts`, `apps/backend/src/ai/googleVertexService.ts`, `apps/backend/src/vision/yoloService.ts`
+
+### Contexto
+El asistente debe poder responder consultas y, en el futuro, apoyarse en visión computacional. Acoplar la capa de presentación directamente al SDK de un proveedor impide probar sin credenciales, cambiar de proveedor y ejecutar CI de forma determinista.
+
+### Decisión
+Separar la IA en dos capas:
+- **Agente raíz:** interpreta el `intent` y delega en un adaptador concreto (`handleIntent`).
+- **Adaptadores de proveedor:** encapsulan Vertex AI y la visión YOLO detrás de funciones estables.
+- Si no existe `VERTEXAI_API_KEY`, el adaptador responde con un **mock determinista** en lugar de fallar; `detectExit` devuelve un resultado vacío hasta integrar el modelo real.
+
+### Consecuencias
+- **Positivas:**
+  - La suite de pruebas corre sin credenciales ni llamadas de red.
+  - El día que se integre el SDK real, solo cambia el adaptador, no las rutas ni el agente raíz.
+  - La demo funciona con degradación controlada y mensajes explícitos.
+- **Trade-offs:**
+  - Las respuestas actuales de Vertex AI y YOLO son stubs, no inferencia real.
+  - Debe agregarse observabilidad y límites de costo antes de producción.
+

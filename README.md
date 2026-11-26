@@ -82,25 +82,26 @@ Para ejecutar la suite de pruebas automatizadas con Bun:
 bun --cwd apps/backend test
 ```
 
-Resultado verificado:
+Resultado verificado (2026-11-05):
 ```text
 bun test v1.4.4
-tests\health.test.ts:
-(pass) Suite de Pruebas: Backend Core Foundation (AAA Pattern) > Debe responder 200 OK
-(pass) Suite de Pruebas: Backend Core Foundation (AAA Pattern) > Debe incluir cabeceras de seguridad OWASP
+tests\concurrency.test.ts: 3 pass
+tests\health.test.ts: 2 pass
+tests\security.test.ts: 8 pass
 
- 2 pass
+ 13 pass
  0 fail
- Ran 2 tests across 1 file. [~600ms]
+ 31 expect() calls
+Ran 13 tests across 3 files.
 ```
 
 ---
 
 ## 🚦 Roadmap del Proyecto
 - [x] **Fase 1:** Infraestructura Base, Monorepo, Hono API, i18n Nativo, SSO Base y ADRs iniciales.
-- [ ] **Fase 2:** Identidad, Auth (JWT + Hashing Salt), Azure Blob Storage, Structured Logs.
-- [ ] **Fase 3:** Core Transaccional: Concurrencia masiva, Optimistic Locking & Redis.
-- [ ] **Fase 4:** Motor de QRs Dinámicos Criptográficos & Reventa Atómica Antifraude.
-- [ ] **Fase 5:** Arquitectura Event-Driven (WebSockets) & Telemetría Aforo en Vivo.
-- [ ] **Fase 6:** Ecosistema IA: Multi-agente Google ADK + Visión Edge (YOLO/FastVLM).
-- [ ] **Fase 7:** Auditoría OWASP Top 10, Cobertura Testing Bun & Demo Técnica.
+- [x] **Fase 2:** Identidad, Auth (JWT + Hashing Salt), Azure Blob Storage, Structured Logs.
+- [x] **Fase 3:** Core Transaccional: Concurrencia masiva, Optimistic Locking & Schema SQL ACID.
+- [~] **Fase 4:** Motor de QRs Dinámicos Criptográficos & Reventa Atómica Antifraude (servicios base, rutas y pruebas pendientes).
+- [~] **Fase 5:** Arquitectura Event-Driven (WebSockets) & Telemetría Aforo en Vivo (EventBus base, servidor WS pendiente).
+- [~] **Fase 6:** Ecosistema IA: Agente raíz y adaptadores Vertex AI / YOLO (stubs, inferencia real pendiente).
+- [ ] **Fase 7:** Validación OWASP Top 10, Cobertura Testing Bun & Demo Técnica.

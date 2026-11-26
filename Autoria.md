@@ -1,0 +1,45 @@
+# Registro de Autoría y Trabajo Iterativo (TICS316)
+**Asignatura:** Diseño de Software  
+**Profesor (PO):** Nicolás Cenzano  
+**Proyecto:** Plataforma de Venta, Reventa Segura y Control de Aforo de Entradas a Eventos
+
+---
+
+## Control de Fases y Commits
+
+| Semana / Fase | Hito / Funcionalidad | Commit / Estado | Pruebas Automatizadas | Estado |
+|---|---|---|---|---|
+| **Fase 1** | Infraestructura Base: Monorepo, Bun + Hono API, Clean Architecture, i18n nativo, SSO Base | `2f8c7ab` | `bun test`: 2 pass (Health & OWASP Secure Headers) | Completado |
+| **Fase 2** | Identidad, Auth (JWT + Hashing Argon2id), Azure Blob Storage (SAS), Structured Logs | `e854291` | Suite acumulada: 13 pass, 0 fail (Security, JWT & Storage) | Completado |
+| **Fase 3** | Core Transaccional: Concurrencia masiva, Optimistic Locking & Schema SQL ACID | `f4df159` | 13 pass, 0 fail; incluye 3 pruebas de concurrencia / anti-sobreventa | Completado |
+| **Fase 4** | Motor QRs Dinámicos Criptográficos & Contrato de Reventa Atómica Antifraude | `809b8ab` | Sin pruebas dedicadas de QR ni de reventa | Parcial |
+| **Fase 5** | Arquitectura Event-Driven (EventBus) & Telemetría de Aforo en Vivo | `64d678c` | Sin pruebas dedicadas de EventBus ni de WebSocket | Parcial |
+| **Fase 6** | Ecosistema IA: Agente raíz, adaptador Vertex AI y stub de Visión YOLO | `7069f6e`, `f1a6401` | 13 pass, 0 fail; sin pruebas dedicadas de IA | Parcial (stubs) |
+| **Fase 7** | Validación OWASP Top 10, Cobertura Testing Bun & Demo Técnica | Pendiente | Pendiente | Pendiente |
+
+---
+
+## Registro de Esfuerzo Iterativo Semanal
+
+> Las horas reales deben ser completadas por el autor. No se registran estimaciones para no falsear la trazabilidad académica.
+
+| Semana | Fecha | Actividades realizadas | Evidencia | Resultado |
+|---|---|---|---|---|
+| **Semana 1** | 2026-10-29 | Configuración del monorepo, Bun/Hono, Clean Architecture, i18n; Argon2id, JWT, Azure SAS; Optimistic Locking; contrato de QR y EventBus | `2f8c7ab`, `e854291`, `f4df159`, `809b8ab`, `64d678c` | Fases 1–3 completas; Fases 4–5 con contratos y servicios base, pendientes de rutas y pruebas |
+| **Semana 2** | 2026-10-30 | Agente raíz de IA, adaptador Vertex AI con mock, stub YOLO y ruta `/api/v1/assistant` | `7069f6e`, `f1a6401` | Fase 6 con degradación controlada; pendiente inferencia real y pruebas dedicadas |
+| **Semana 3** | 2026-11-05 | Consolidación de estado técnico, resolución de dependencias (`bun install`), normalización de rutas en `index.ts`, documentación de ADR-008 a ADR-011 y actualización de trazabilidad | Registrado y sincronizado | Suite 13 pass / 0 fail; build y servidor en puerto 4000 verificados |
+
+**Horas dedicadas por semana:** por registrar.
+
+---
+
+## Evidencias de Ejecución
+
+- **Esquema Relacional PostgreSQL:** `apps/backend/src/infrastructure/database/schema.sql` con claves primarias UUID, restricciones `CHECK` para aforo/inventario y columnas `version` para OCC.
+- **Caso de Uso Compra:** `purchaseTicketUseCase.ts` implementa control de concurrencia optimista con reintentos y jitter.
+- **Prevención de Sobreventa:** 10 peticiones simultáneas sobre 5 entradas producen exactamente 5 compras exitosas y 5 rechazos deterministas.
+- **Verificación local (2026-11-05):**
+  - `bun test`: **13 pass, 0 fail, 31 expect()**.
+  - `bun build src/index.ts`: compila correctamente.
+  - Servidor en `http://localhost:4000`: `/health` responde 200 y `POST /api/v1/assistant` responde con datos o mock de Vertex AI.
+- **Documentación:** ADR-001 a ADR-011 registrados en `Bitacora.md`.
