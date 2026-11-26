@@ -8,9 +8,13 @@ import {
   ShieldCheck,
   ClipboardPaste,
   Zap,
+  Camera,
+  LogOut,
+  Loader2,
 } from 'lucide-react';
 import { useI18nStore } from '../../lib/i18n/useI18n';
 import { useEventStore } from '../../stores/eventStore';
+import { notifyToast } from '../../stores/toastStore';
 
 export const GateStaffView: React.FC = () => {
   const { t } = useI18nStore();
@@ -18,16 +22,34 @@ export const GateStaffView: React.FC = () => {
     userTickets,
     gateLogs,
     lastScanResult,
+    lastVisionCheckOut,
     validateGateAccess,
+    triggerVisionCheckOut,
   } = useEventStore();
 
   const [qrTokenInput, setQrTokenInput] = useState<string>('');
   const [isScanning, setIsScanning] = useState<boolean>(false);
+  const [exitCount, setExitCount] = useState<number>(1);
+  const [isRecordingExit, setIsRecordingExit] = useState<boolean>(false);
 
   const handleCheckIn = async (qrToken: string) => {
     setIsScanning(true);
-    await validateGateAccess(qrToken);
+    const result = await validateGateAccess(qrToken);
     setIsScanning(false);
+
+    if (result.status === 'VALID') {
+      notifyToast({
+        variant: 'success',
+        title: t.gate.statusValid,
+        description: `${result.ticketId} • ${result.attendeeName}`,
+      });
+    } else {
+      notifyToast({
+        variant: 'error',
+        title: result.status === 'USED' ? t.gate.statusDuplicate : t.gate.statusInvalid,
+        description: result.reason,
+      });
+    }
   };
 
   const handleManualSubmit = async (e: React.FormEvent) => {
@@ -37,40 +59,72 @@ export const GateStaffView: React.FC = () => {
     setQrTokenInput('');
   };
 
+  const handlePasteToken = async () => {
+    try {
+      const text = await navigator.clipboard?.readText();
+      if (text) {
+        setQrTokenInput(text.trim());
+      }
+    } catch {
+      // Clipboard API requires user permission
+    }
+  };
+
+  const handleVisionCheckOut = async () => {
+    setIsRecordingExit(true);
+    const res = await triggerVisionCheckOut(exitCount);
+    setIsRecordingExit(false);
+    notifyToast({
+      variant: 'info',
+      title: t.gate.visionCheckOutSuccess,
+      description: `-${res.exitedCount} • Occupancy: ${res.currentCapacity}/${res.totalCapacity} (${res.occupancyPercentage}%)`,
+    });
+  };
+
   const validTicket = userTickets.find((tk) => tk.status === 'VALID');
   const usedTicket = userTickets.find((tk) => tk.status === 'USED');
   const transferredTicket = userTickets.find((tk) => tk.status === 'TRANSFERRED');
 
   return (
     <div className="space-y-6">
-      {/* Station Title */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-slate-800 pb-4">
+      {/* Console Header */}
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-white/10 pb-4">
         <div>
-          <span className="px-2.5 py-0.5 rounded text-[10px] font-mono font-semibold bg-amber-500/10 text-amber-400 border border-amber-500/30">
+          <span className="px-2.5 py-0.5 rounded-full text-[10px] font-mono font-semibold bg-amber-500/10 text-amber-300 border border-amber-500/25">
             {t.gate.stationBadge}
           </span>
-          <h2 className="text-xl font-bold text-white mt-1">
+          <h2 className="text-xl font-bold text-white mt-1.5 tracking-tight">
             {t.gate.title}
           </h2>
-          <p className="text-xs text-slate-400">
+          <p className="text-xs text-zinc-400">
             {t.gate.subtitle}
           </p>
         </div>
-        <div className="flex items-center gap-2 text-xs font-mono bg-slate-900 border border-slate-800 px-3 py-1.5 rounded-xl text-slate-300">
-          <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse"></span>
+        <div className="inline-flex items-center gap-2 text-xs font-mono bg-white/[0.03] border border-white/10 px-3 py-2 rounded-xl text-zinc-200 self-start sm:self-auto">
+          <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse" />
           <span>{t.gate.turnstileOnline}</span>
         </div>
       </div>
 
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
-        {/* Left Column: QR Token Input & Quick Tests (5 cols) */}
-        <div className="lg:col-span-5 space-y-6">
-          <div className="bg-slate-900 border border-slate-800 rounded-2xl p-5 shadow-xl">
-            <h3 className="text-xs font-bold text-white mb-2 flex items-center gap-2">
-              <ClipboardPaste className="w-4 h-4 text-emerald-400" />
-              <span>{t.gate.qrTokenInput}</span>
-            </h3>
-            <p className="text-xs text-slate-400 mb-3">
+        {/* Left Controls (5 cols) */}
+        <div className="lg:col-span-5 space-y-6 min-w-0">
+          {/* Primary Check-In Form */}
+          <div className="bg-white/[0.03] border border-white/10 rounded-2xl p-5 backdrop-blur-xl space-y-3">
+            <div className="flex items-center justify-between gap-2">
+              <h3 className="text-xs font-semibold text-white flex items-center gap-2">
+                <ClipboardPaste className="w-4 h-4 text-emerald-400" />
+                <span>{t.gate.qrTokenInput}</span>
+              </h3>
+              <button
+                type="button"
+                onClick={handlePasteToken}
+                className="text-[11px] font-mono text-emerald-400 hover:text-emerald-300 px-2 py-1 rounded-md bg-emerald-500/10 border border-emerald-500/20"
+              >
+                {t.gate.pasteFromClipboard}
+              </button>
+            </div>
+            <p className="text-xs text-zinc-400 leading-relaxed">
               {t.gate.qrTokenInputDesc}
             </p>
 
@@ -80,115 +134,154 @@ export const GateStaffView: React.FC = () => {
                 onChange={(e) => setQrTokenInput(e.target.value)}
                 placeholder={t.gate.qrTokenPlaceholder}
                 rows={3}
-                className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2.5 text-xs text-white font-mono placeholder:text-slate-600 focus:outline-none focus:border-emerald-500 resize-none"
+                className="w-full bg-zinc-950/80 border border-white/10 rounded-xl px-3.5 py-2.5 text-xs text-white font-mono placeholder:text-zinc-600 focus:outline-none focus:border-emerald-500 resize-none"
               />
               <button
                 type="submit"
                 disabled={!qrTokenInput.trim() || isScanning}
-                className="w-full py-2.5 px-4 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-xs shadow-md shadow-emerald-600/20 transition-all disabled:opacity-40 flex items-center justify-center gap-2"
+                className="w-full min-h-[44px] py-2.5 px-4 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-zinc-950 font-semibold text-xs transition-all disabled:opacity-40 flex items-center justify-center gap-2"
               >
-                <ShieldCheck className="w-4 h-4" />
-                {isScanning ? t.gate.scanning : t.gate.checkInButton}
+                {isScanning ? <Loader2 className="w-4 h-4 animate-spin" /> : <ShieldCheck className="w-4 h-4" />}
+                <span>{isScanning ? t.gate.scanning : t.gate.checkInButton}</span>
               </button>
             </form>
           </div>
 
-          {/* Quick Test Buttons for 5-Minute Demo */}
-          <div className="bg-slate-900 border border-slate-800 rounded-2xl p-5 shadow-xl">
-            <h3 className="text-xs font-bold text-slate-300 uppercase tracking-wider mb-3 flex items-center gap-2">
-              <Zap className="w-4 h-4 text-emerald-400" />
+          {/* Edge Vision Check-Out Control (POST /api/v1/vision/check-out) */}
+          <div className="bg-white/[0.03] border border-white/10 rounded-2xl p-5 backdrop-blur-xl space-y-3">
+            <div className="flex items-center justify-between gap-2">
+              <h3 className="text-xs font-semibold text-white flex items-center gap-2">
+                <Camera className="w-4 h-4 text-sky-400" />
+                <span>{t.gate.visionCheckOutTitle}</span>
+              </h3>
+              <span className="text-[10px] font-mono px-2 py-0.5 rounded bg-sky-500/10 text-sky-300 border border-sky-500/25">
+                Vision Edge
+              </span>
+            </div>
+            <p className="text-xs text-zinc-400 leading-relaxed">
+              {t.gate.visionCheckOutDesc}
+            </p>
+
+            <div className="flex items-center gap-2">
+              <div className="flex items-center gap-1 bg-zinc-950 border border-white/10 rounded-xl p-1">
+                {[1, 2, 5].map((val) => (
+                  <button
+                    key={val}
+                    type="button"
+                    onClick={() => setExitCount(val)}
+                    className={`min-h-[38px] px-3 rounded-lg text-xs font-mono font-semibold transition-colors ${
+                      exitCount === val
+                        ? 'bg-sky-500 text-zinc-950'
+                        : 'text-zinc-400 hover:text-zinc-100'
+                    }`}
+                  >
+                    -{val}
+                  </button>
+                ))}
+              </div>
+              <button
+                type="button"
+                onClick={handleVisionCheckOut}
+                disabled={isRecordingExit}
+                className="flex-1 min-h-[44px] px-3 py-2.5 rounded-xl bg-sky-500/15 hover:bg-sky-500/25 border border-sky-500/30 text-sky-300 text-xs font-semibold transition-all flex items-center justify-center gap-2 disabled:opacity-50"
+              >
+                {isRecordingExit ? <Loader2 className="w-4 h-4 animate-spin" /> : <LogOut className="w-4 h-4" />}
+                <span>{t.gate.visionCheckOutBtn}</span>
+              </button>
+            </div>
+
+            {lastVisionCheckOut && (
+              <div className="p-2.5 rounded-xl bg-black/40 border border-white/10 text-[11px] font-mono text-zinc-300 flex items-center justify-between">
+                <span>-{lastVisionCheckOut.exitedCount} exited • {lastVisionCheckOut.timestamp}</span>
+                <span className="text-sky-400 font-semibold">
+                  {lastVisionCheckOut.currentCapacity}/{lastVisionCheckOut.totalCapacity} ({lastVisionCheckOut.occupancyPercentage}%)
+                </span>
+              </div>
+            )}
+          </div>
+
+          {/* Quick Verification Matrix */}
+          <div className="bg-white/[0.03] border border-white/10 rounded-2xl p-5 backdrop-blur-xl space-y-3">
+            <h3 className="text-[11px] font-semibold text-zinc-400 uppercase tracking-wider flex items-center gap-2">
+              <Zap className="w-3.5 h-3.5 text-emerald-400" />
               <span>{t.gate.quickTestTitle}</span>
             </h3>
 
             <div className="space-y-2">
               <button
-                onClick={() => handleCheckIn(validTicket?.qrToken || validTicket?.id || 'tck_demo_vip_001')}
+                type="button"
+                onClick={() => handleCheckIn(validTicket?.qrToken || validTicket?.id || 'tck_vip_pass_001')}
                 disabled={isScanning}
-                className="w-full flex items-center justify-between p-3 rounded-xl bg-emerald-950/30 hover:bg-emerald-950/60 border border-emerald-500/40 text-left transition-all"
+                className="w-full min-h-[44px] flex items-center justify-between p-3 rounded-xl bg-emerald-500/10 hover:bg-emerald-500/15 border border-emerald-500/25 text-left transition-all"
               >
                 <div className="flex items-center gap-2.5 min-w-0">
-                  <div className="w-7 h-7 rounded-lg bg-emerald-500/20 text-emerald-400 flex items-center justify-center font-bold text-xs shrink-0">
+                  <span className="w-7 h-7 rounded-lg bg-emerald-500/20 text-emerald-300 flex items-center justify-center font-bold text-xs shrink-0">
                     ✓
-                  </div>
+                  </span>
                   <div className="min-w-0">
-                    <p className="text-xs font-bold text-emerald-300">
-                      {t.gate.testValid}
-                    </p>
-                    <p className="text-[11px] text-slate-400 font-mono truncate">
-                      {validTicket ? `${validTicket.id} (${validTicket.tier})` : 'Valid QR Token'}
+                    <p className="text-xs font-semibold text-emerald-300">{t.gate.testValid}</p>
+                    <p className="text-[11px] text-zinc-400 font-mono truncate">
+                      {validTicket ? `${validTicket.id} (${validTicket.tier})` : 'Valid QR Credential'}
                     </p>
                   </div>
                 </div>
-                <span className="text-[10px] font-mono px-2 py-0.5 rounded bg-emerald-500/20 text-emerald-400 shrink-0">
-                  +1
-                </span>
+                <span className="text-[10px] font-mono px-2 py-0.5 rounded bg-emerald-500/20 text-emerald-300 shrink-0">+1</span>
               </button>
 
               <button
+                type="button"
                 onClick={() => handleCheckIn(usedTicket?.qrToken || usedTicket?.id || 'tck_duplicate')}
                 disabled={isScanning}
-                className="w-full flex items-center justify-between p-3 rounded-xl bg-rose-950/30 hover:bg-rose-950/60 border border-rose-500/40 text-left transition-all"
+                className="w-full min-h-[44px] flex items-center justify-between p-3 rounded-xl bg-rose-500/10 hover:bg-rose-500/15 border border-rose-500/25 text-left transition-all"
               >
                 <div className="flex items-center gap-2.5">
-                  <div className="w-7 h-7 rounded-lg bg-rose-500/20 text-rose-400 flex items-center justify-center font-bold text-xs shrink-0">
+                  <span className="w-7 h-7 rounded-lg bg-rose-500/20 text-rose-300 flex items-center justify-center font-bold text-xs shrink-0">
                     ✕
-                  </div>
+                  </span>
                   <div>
-                    <p className="text-xs font-bold text-rose-300">
-                      {t.gate.testDuplicate}
-                    </p>
-                    <p className="text-[11px] text-slate-400 font-mono">
-                      {t.gate.testDuplicateDesc}
-                    </p>
+                    <p className="text-xs font-semibold text-rose-300">{t.gate.testDuplicate}</p>
+                    <p className="text-[11px] text-zinc-400 font-mono">{t.gate.testDuplicateDesc}</p>
                   </div>
                 </div>
-                <span className="text-[10px] font-mono px-2 py-0.5 rounded bg-rose-500/20 text-rose-400">
-                  {t.gate.rejected}
-                </span>
+                <span className="text-[10px] font-mono px-2 py-0.5 rounded bg-rose-500/20 text-rose-300 shrink-0">409</span>
               </button>
 
               <button
+                type="button"
                 onClick={() => handleCheckIn(transferredTicket?.qrToken || transferredTicket?.id || 'tck_resold_transferred')}
                 disabled={isScanning}
-                className="w-full flex items-center justify-between p-3 rounded-xl bg-amber-950/30 hover:bg-amber-950/60 border border-amber-500/40 text-left transition-all"
+                className="w-full min-h-[44px] flex items-center justify-between p-3 rounded-xl bg-amber-500/10 hover:bg-amber-500/15 border border-amber-500/25 text-left transition-all"
               >
                 <div className="flex items-center gap-2.5">
-                  <div className="w-7 h-7 rounded-lg bg-amber-500/20 text-amber-400 flex items-center justify-center font-bold text-xs shrink-0">
+                  <span className="w-7 h-7 rounded-lg bg-amber-500/20 text-amber-300 flex items-center justify-center font-bold text-xs shrink-0">
                     !
-                  </div>
+                  </span>
                   <div>
-                    <p className="text-xs font-bold text-amber-300">
-                      {t.gate.testResold}
-                    </p>
-                    <p className="text-[11px] text-slate-400 font-mono">
-                      {t.gate.testResoldDesc}
-                    </p>
+                    <p className="text-xs font-semibold text-amber-300">{t.gate.testResold}</p>
+                    <p className="text-[11px] text-zinc-400 font-mono">{t.gate.testResoldDesc}</p>
                   </div>
                 </div>
-                <span className="text-[10px] font-mono px-2 py-0.5 rounded bg-amber-500/20 text-amber-400">
+                <span className="text-[10px] font-mono px-2 py-0.5 rounded bg-amber-500/20 text-amber-300 shrink-0">
                   {t.gate.rejected}
                 </span>
               </button>
 
               <button
-                onClick={() => handleCheckIn('abc')}
+                type="button"
+                onClick={() => handleCheckIn('bad_sig')}
                 disabled={isScanning}
-                className="w-full flex items-center justify-between p-3 rounded-xl bg-slate-950/40 hover:bg-slate-800 border border-slate-800 text-left transition-all"
+                className="w-full min-h-[44px] flex items-center justify-between p-3 rounded-xl bg-white/[0.02] hover:bg-white/[0.06] border border-white/10 text-left transition-all"
               >
                 <div className="flex items-center gap-2.5">
-                  <div className="w-7 h-7 rounded-lg bg-slate-800 text-slate-300 flex items-center justify-center font-bold text-xs shrink-0">
+                  <span className="w-7 h-7 rounded-lg bg-white/10 text-zinc-300 flex items-center justify-center font-bold text-xs shrink-0">
                     ⚠
-                  </div>
+                  </span>
                   <div>
-                    <p className="text-xs font-bold text-slate-300">
-                      {t.gate.testInvalid}
-                    </p>
-                    <p className="text-[11px] text-slate-500 font-mono">
-                      {t.gate.testInvalidDesc}
-                    </p>
+                    <p className="text-xs font-semibold text-zinc-300">{t.gate.testInvalid}</p>
+                    <p className="text-[11px] text-zinc-500 font-mono">{t.gate.testInvalidDesc}</p>
                   </div>
                 </div>
-                <span className="text-[10px] font-mono px-2 py-0.5 rounded bg-slate-800 text-slate-400">
+                <span className="text-[10px] font-mono px-2 py-0.5 rounded bg-white/5 text-zinc-400 shrink-0">
                   {t.gate.invalid}
                 </span>
               </button>
@@ -196,66 +289,61 @@ export const GateStaffView: React.FC = () => {
           </div>
         </div>
 
-        {/* Right Column: Instant Result Screen & Audit Log (7 cols) */}
-        <div className="lg:col-span-7 space-y-6">
-          <div className="bg-slate-900 border border-slate-800 rounded-2xl p-6 shadow-xl min-h-[220px] flex flex-col justify-center">
+        {/* Right Verdict & Logs (7 cols) */}
+        <div className="lg:col-span-7 space-y-6 min-w-0">
+          {/* High-Contrast Gate Verdict Card */}
+          <div className="bg-white/[0.03] border border-white/10 rounded-2xl p-6 backdrop-blur-xl min-h-[220px] flex flex-col justify-center">
             {isScanning ? (
               <div className="text-center py-8 space-y-3">
-                <div className="w-12 h-12 rounded-full border-4 border-emerald-500 border-t-transparent animate-spin mx-auto" />
-                <p className="text-xs font-mono text-emerald-400 animate-pulse">
-                  {t.gate.scanning}
-                </p>
+                <div className="w-10 h-10 rounded-full border-2 border-emerald-400 border-t-transparent animate-spin mx-auto" />
+                <p className="text-xs font-mono text-emerald-400">{t.gate.scanning}</p>
               </div>
             ) : lastScanResult ? (
               <div
-                className={`p-6 rounded-2xl border transition-all animate-in zoom-in-95 ${
+                className={`p-5 sm:p-6 rounded-2xl border transition-all ${
                   lastScanResult.status === 'VALID'
-                    ? 'bg-emerald-950/40 border-emerald-500/50'
-                    : lastScanResult.status === 'USED'
-                    ? 'bg-rose-950/40 border-rose-500/50'
+                    ? 'bg-emerald-950/35 border-emerald-500/40'
                     : lastScanResult.status === 'TRANSFERRED'
-                    ? 'bg-amber-950/40 border-amber-500/50'
-                    : 'bg-rose-950/40 border-rose-500/50'
+                    ? 'bg-amber-950/35 border-amber-500/40'
+                    : 'bg-rose-950/40 border-rose-500/45'
                 }`}
               >
                 <div className="flex items-start gap-4">
                   <div
-                    className={`p-3 rounded-2xl shrink-0 ${
+                    className={`p-3 rounded-xl shrink-0 ${
                       lastScanResult.status === 'VALID'
-                        ? 'bg-emerald-500 text-white'
-                        : lastScanResult.status === 'USED'
-                        ? 'bg-rose-500 text-white'
+                        ? 'bg-emerald-500 text-zinc-950'
                         : lastScanResult.status === 'TRANSFERRED'
-                        ? 'bg-amber-500 text-white'
+                        ? 'bg-amber-500 text-zinc-950'
                         : 'bg-rose-500 text-white'
                     }`}
                   >
                     {lastScanResult.status === 'VALID' ? (
-                      <CheckCircle2 className="w-8 h-8" />
+                      <CheckCircle2 className="w-7 h-7" />
                     ) : lastScanResult.status === 'USED' ? (
-                      <XCircle className="w-8 h-8" />
+                      <XCircle className="w-7 h-7" />
                     ) : (
-                      <AlertTriangle className="w-8 h-8" />
+                      <AlertTriangle className="w-7 h-7" />
                     )}
                   </div>
 
-                  <div className="space-y-1 flex-1 min-w-0">
-                    <div className="flex items-center justify-between">
-                      <span className="text-xs font-mono font-bold text-slate-400">
+                  <div className="space-y-1.5 flex-1 min-w-0">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <span className="text-[11px] font-mono text-zinc-400">
                         {lastScanResult.timestamp}
                       </span>
-                      <span className="px-2 py-0.5 rounded text-[10px] font-mono font-bold bg-slate-900 text-slate-300">
+                      <span className="px-2 py-0.5 rounded-md text-[10px] font-mono font-semibold bg-black/50 border border-white/10 text-zinc-300">
                         {lastScanResult.gate}
                       </span>
                     </div>
 
                     <h3
-                      className={`text-base font-black tracking-tight ${
+                      className={`text-base sm:text-lg font-bold tracking-tight ${
                         lastScanResult.status === 'VALID'
-                          ? 'text-emerald-400'
-                          : lastScanResult.status === 'USED'
-                          ? 'text-rose-400'
-                          : 'text-amber-400'
+                          ? 'text-emerald-300'
+                          : lastScanResult.status === 'TRANSFERRED'
+                          ? 'text-amber-300'
+                          : 'text-rose-300'
                       }`}
                     >
                       {lastScanResult.status === 'VALID'
@@ -269,31 +357,31 @@ export const GateStaffView: React.FC = () => {
                         : t.gate.statusInvalid}
                     </h3>
 
-                    <p className="text-xs text-slate-300 font-medium">
+                    <p className="text-xs text-zinc-200 leading-relaxed">
                       {lastScanResult.reason}
                     </p>
 
-                    <div className="mt-3 pt-3 border-t border-slate-800/80 grid grid-cols-2 gap-2 text-xs">
+                    <div className="mt-3 pt-3 border-t border-white/10 grid grid-cols-1 sm:grid-cols-2 gap-2 text-xs">
                       <div className="truncate">
-                        <span className="text-slate-400">Ticket: </span>
-                        <span className="font-mono text-white font-bold">{lastScanResult.ticketId}</span>
+                        <span className="text-zinc-400">Pass: </span>
+                        <span className="font-mono text-white font-semibold">{lastScanResult.ticketId}</span>
                       </div>
                       <div className="truncate">
-                        <span className="text-slate-400">{t.gate.attendeeCol}: </span>
-                        <span className="text-white font-medium">{lastScanResult.attendeeName}</span>
+                        <span className="text-zinc-400">{t.gate.attendeeCol}: </span>
+                        <span className="text-zinc-100 font-medium">{lastScanResult.attendeeName}</span>
                       </div>
                       {lastScanResult.occupancyPercentage !== undefined && (
                         <>
                           <div>
-                            <span className="text-slate-400">{t.gate.capacity}: </span>
-                            <span className="font-mono text-emerald-400">
+                            <span className="text-zinc-400">{t.gate.capacity}: </span>
+                            <span className="font-mono text-emerald-400 tabular-nums">
                               {lastScanResult.currentCapacity}/{lastScanResult.totalCapacity} ({lastScanResult.occupancyPercentage}%)
                             </span>
                           </div>
                           <div>
-                            <span className="text-slate-400">{t.gate.alertLevelLabel}: </span>
+                            <span className="text-zinc-400">{t.gate.alertLevelLabel}: </span>
                             <span
-                              className={`font-mono font-bold ${
+                              className={`font-mono font-semibold ${
                                 lastScanResult.alertLevel === 'NORMAL'
                                   ? 'text-emerald-400'
                                   : lastScanResult.alertLevel === 'WARNING_SATURATION'
@@ -311,72 +399,79 @@ export const GateStaffView: React.FC = () => {
                 </div>
               </div>
             ) : (
-              <div className="text-center py-8 text-slate-500 space-y-2">
-                <Scan className="w-12 h-12 mx-auto stroke-1 text-slate-600" />
-                <p className="text-xs font-medium text-slate-400">
+              <div className="text-center py-8 space-y-2">
+                <Scan className="w-10 h-10 mx-auto text-zinc-600" />
+                <p className="text-xs font-semibold text-zinc-300">
                   {t.gate.waitingScan}
                 </p>
-                <p className="text-[11px] text-slate-600">
+                <p className="text-[11px] text-zinc-500 max-w-sm mx-auto">
                   {t.gate.waitingScanDesc}
                 </p>
               </div>
             )}
           </div>
 
-          {/* Gate Access Audit History Table */}
-          <div className="bg-slate-900 border border-slate-800 rounded-2xl p-5 shadow-xl">
+          {/* Audit Table */}
+          <div className="bg-white/[0.03] border border-white/10 rounded-2xl p-5 backdrop-blur-xl">
             <div className="flex items-center justify-between mb-3">
-              <h3 className="text-xs font-bold text-white flex items-center gap-2">
+              <h3 className="text-xs font-semibold text-white flex items-center gap-2">
                 <History className="w-4 h-4 text-emerald-400" />
                 <span>{t.gate.gateHistory}</span>
               </h3>
-              <span className="text-[11px] font-mono text-slate-400">
+              <span className="text-[11px] font-mono text-zinc-400 tabular-nums">
                 {gateLogs.length} {t.gate.records}
               </span>
             </div>
 
-            <div className="overflow-x-auto">
-              <table className="w-full text-left text-xs">
-                <thead>
-                  <tr className="border-b border-slate-800 text-[11px] text-slate-400 font-mono">
-                    <th className="pb-2">{t.gate.timeCol}</th>
-                    <th className="pb-2">Ticket</th>
-                    <th className="pb-2">{t.gate.attendeeCol}</th>
-                    <th className="pb-2">{t.gate.statusCol}</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-slate-800/60 font-sans">
-                  {gateLogs.slice(0, 15).map((log) => (
-                    <tr key={log.id} className="hover:bg-slate-800/40 transition-colors">
-                      <td className="py-2.5 font-mono text-slate-400 text-[11px]">
-                        {log.timestamp}
-                      </td>
-                      <td className="py-2.5 font-mono font-medium text-white text-[11px]">
-                        {log.ticketId.substring(0, 16)}
-                      </td>
-                      <td className="py-2.5 text-slate-300">
-                        {log.attendeeName}
-                      </td>
-                      <td className="py-2.5">
-                        <span
-                          className={`px-2 py-0.5 rounded-full text-[10px] font-mono font-bold ${
-                            log.status === 'VALID'
-                              ? 'bg-emerald-500/20 text-emerald-400'
-                              : log.status === 'USED'
-                              ? 'bg-rose-500/20 text-rose-400'
-                              : log.status === 'TRANSFERRED'
-                              ? 'bg-amber-500/20 text-amber-400'
-                              : 'bg-rose-500/20 text-rose-400'
-                          }`}
-                        >
-                          {log.status}
-                        </span>
-                      </td>
+            {gateLogs.length === 0 ? (
+              <div className="text-center py-10 border border-dashed border-white/10 rounded-xl">
+                <p className="text-xs font-medium text-zinc-300">{t.gate.gateLogEmpty}</p>
+                <p className="text-[11px] text-zinc-500 mt-1">{t.gate.gateLogEmptyDesc}</p>
+              </div>
+            ) : (
+              <div className="overflow-x-auto">
+                <table className="w-full text-left text-xs">
+                  <thead>
+                    <tr className="border-b border-white/10 text-[11px] text-zinc-400 font-mono">
+                      <th className="pb-2.5 pr-3">{t.gate.timeCol}</th>
+                      <th className="pb-2.5 pr-3">ID</th>
+                      <th className="pb-2.5 pr-3">{t.gate.attendeeCol}</th>
+                      <th className="pb-2.5">{t.gate.statusCol}</th>
                     </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
+                  </thead>
+                  <tbody className="divide-y divide-white/5">
+                    {gateLogs.slice(0, 15).map((log) => (
+                      <tr key={log.id} className="hover:bg-white/[0.02] transition-colors">
+                        <td className="py-2.5 pr-3 font-mono text-zinc-400 text-[11px] whitespace-nowrap">
+                          {log.timestamp}
+                        </td>
+                        <td className="py-2.5 pr-3 font-mono font-medium text-zinc-100 text-[11px] whitespace-nowrap">
+                          {log.ticketId.substring(0, 16)}
+                        </td>
+                        <td className="py-2.5 pr-3 text-zinc-300 truncate max-w-[160px]">
+                          {log.attendeeName}
+                        </td>
+                        <td className="py-2.5">
+                          <span
+                            className={`px-2 py-0.5 rounded-full text-[10px] font-mono font-semibold whitespace-nowrap ${
+                              log.status === 'VALID'
+                                ? 'bg-emerald-500/15 text-emerald-300 border border-emerald-500/25'
+                                : log.status === 'EGRESS'
+                                ? 'bg-sky-500/15 text-sky-300 border border-sky-500/25'
+                                : log.status === 'TRANSFERRED'
+                                ? 'bg-amber-500/15 text-amber-300 border border-amber-500/25'
+                                : 'bg-rose-500/15 text-rose-300 border border-rose-500/25'
+                            }`}
+                          >
+                            {log.status}
+                          </span>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
           </div>
         </div>
       </div>

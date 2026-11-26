@@ -18,69 +18,68 @@ interface AuthState {
   isAuthenticated: boolean;
   isLoading: boolean;
   loginWithCredentials: (email: string, password: string) => Promise<{ success: boolean; error?: string }>;
-  loginWithGoogleSSO: (googleToken?: string) => Promise<void>;
+  loginWithGoogleSSO: (ssoToken?: string) => Promise<void>;
   loginAsPreset: (role: UserRole) => void;
-  syncSessionWithBackend: () => Promise<void>;
+  syncSessionWithBackend: (forceRefresh?: boolean) => Promise<void>;
   logout: () => void;
 }
 
 export const PRESET_USERS: Record<UserRole, AuthUser> = {
   ATTENDEE: {
     id: 'usr_attendee_001',
-    name: 'Carlos Mendoza (Asistente)',
-    email: 'user@eventos.com',
+    name: 'Alex Rivera',
+    email: 'alex.rivera@eventpulse.io',
     role: 'ATTENDEE',
-    dni: '72849102',
-    avatarUrl: 'https://images.unsplash.com/photo-1535713875002-d1d0cf377fde?auto=format&fit=crop&w=120&q=80',
+    dni: '74839201',
   },
   STAFF: {
     id: 'usr_staff_001',
-    name: 'Lucía Paredes (Control Puerta 1)',
-    email: 'staff@eventos.com',
+    name: 'Marcus Vance',
+    email: 'staff@eventpulse.io',
     role: 'STAFF',
     dni: '45910234',
-    avatarUrl: 'https://images.unsplash.com/photo-1494790108377-be9c29b29330?auto=format&fit=crop&w=120&q=80',
   },
   ORGANIZER: {
     id: 'usr_org_001',
-    name: 'Martín Cenzano (Director de Aforo)',
-    email: 'organizer@eventos.com',
+    name: 'Elena Rostova',
+    email: 'organizer@eventpulse.io',
     role: 'ORGANIZER',
     dni: '10293847',
-    avatarUrl: 'https://images.unsplash.com/photo-1570295999919-56ceb5ecca61?auto=format&fit=crop&w=120&q=80',
   },
   ADMIN: {
     id: 'usr_admin_001',
-    name: 'Admin Global TICS316',
-    email: 'admin@eventos.com',
+    name: 'Platform Admin',
+    email: 'admin@eventpulse.io',
     role: 'ADMIN',
-    avatarUrl: 'https://images.unsplash.com/photo-1507003211169-0a1dd7228f2d?auto=format&fit=crop&w=120&q=80',
   },
 };
 
+const STORAGE_USER_KEY = 'eventpulse_auth_user';
+const STORAGE_TOKEN_KEY = 'eventpulse_auth_token';
+
 const getInitialUser = (): { user: AuthUser; token: string } => {
   try {
-    const saved = localStorage.getItem('eventos_auth_user');
-    const token = localStorage.getItem('eventos_auth_token');
+    const saved = localStorage.getItem(STORAGE_USER_KEY);
+    const token = localStorage.getItem(STORAGE_TOKEN_KEY);
     if (saved && token) {
       return { user: JSON.parse(saved), token };
     }
   } catch {
-    // ignore in non-browser/test environments
+    // ignore in non-browser/test runtimes
   }
   return {
     user: PRESET_USERS.ATTENDEE,
-    token: 'jwt_mock_initial_session_token',
+    token: 'jwt_sandbox_initial_session',
   };
 };
 
 const persistSession = (user: AuthUser, token: string) => {
   ApiClient.setToken(token);
   try {
-    localStorage.setItem('eventos_auth_user', JSON.stringify(user));
-    localStorage.setItem('eventos_auth_token', token);
+    localStorage.setItem(STORAGE_USER_KEY, JSON.stringify(user));
+    localStorage.setItem(STORAGE_TOKEN_KEY, token);
   } catch {
-    // ignore in non-browser/test environments
+    // ignore in non-browser/test runtimes
   }
 };
 
@@ -104,10 +103,9 @@ export const useAuthStore = create<AuthState>((set, get) => ({
       const nextUser: AuthUser = {
         id: backendUser?.id || matchingPreset?.id || `usr_${Date.now()}`,
         name: backendUser?.name || matchingPreset?.name || email.split('@')[0],
-        email: backendUser?.email || email,
+        email: backendUser?.email || email.trim(),
         role,
-        dni: matchingPreset?.dni || '72849102',
-        avatarUrl: matchingPreset?.avatarUrl,
+        dni: matchingPreset?.dni || '74839201',
       };
       const nextToken = response.data.token;
       persistSession(nextUser, nextToken);
@@ -119,25 +117,25 @@ export const useAuthStore = create<AuthState>((set, get) => ({
     return { success: false, error: response.error || 'Authentication failed' };
   },
 
-  loginWithGoogleSSO: async (googleToken = 'mock_g_token_9921') => {
+  loginWithGoogleSSO: async (ssoToken = 'oauth_google_verified') => {
     set({ isLoading: true });
     const response = await ApiClient.ssoLogin({
       provider: 'google',
-      email: 'usuario.sso@usil.pe',
-      name: 'Usuario SSO Google',
+      email: 'alex.rivera@eventpulse.io',
+      name: 'Alex Rivera (SSO)',
       role: 'ATTENDEE',
-      mockTokenHint: googleToken,
+      mockTokenHint: ssoToken,
     });
 
     const backendUser = response.data?.user;
     const ssoUser: AuthUser = {
       id: backendUser?.id || `usr_sso_${Date.now()}`,
-      name: backendUser?.name || 'Usuario SSO Google',
-      email: backendUser?.email || 'usuario.sso@usil.pe',
+      name: backendUser?.name || 'Alex Rivera (SSO)',
+      email: backendUser?.email || 'alex.rivera@eventpulse.io',
       role: (backendUser?.role as UserRole) || 'ATTENDEE',
       dni: '78291034',
     };
-    const token = response.data?.token || `jwt_sso_${googleToken}_${Date.now()}`;
+    const token = response.data?.token || `jwt_sso_${ssoToken}_${Date.now()}`;
     persistSession(ssoUser, token);
     set({ user: ssoUser, token, isAuthenticated: true, isLoading: false });
   },
@@ -148,12 +146,12 @@ export const useAuthStore = create<AuthState>((set, get) => ({
     persistSession(preset, optimisticToken);
     set({ user: preset, token: optimisticToken, isAuthenticated: true });
 
-    // Upgrade seamlessly to real signed JWT when live backend is running
     void ApiClient.login(preset.email, 'Admin123*').then((res) => {
       if (res.success && res.source === 'live' && res.data?.token && get().user.email === preset.email) {
         const realUser: AuthUser = {
           ...preset,
           id: res.data.user?.id || preset.id,
+          name: res.data.user?.name || preset.name,
         };
         persistSession(realUser, res.data.token);
         set({ user: realUser, token: res.data.token, isAuthenticated: true });
@@ -161,36 +159,44 @@ export const useAuthStore = create<AuthState>((set, get) => ({
     });
   },
 
-  syncSessionWithBackend: async () => {
+  syncSessionWithBackend: async (forceRefresh = false) => {
     const state = get();
     if (!state.isAuthenticated) return;
-    // Upgrade mock initial/preset tokens once backend comes online
-    if (state.token.startsWith('jwt_mock_') || state.token.startsWith('jwt_session_')) {
-      const preset = PRESET_USERS[state.user.role];
-      if (preset) {
-        const res = await ApiClient.login(preset.email, 'Admin123*');
-        if (res.success && res.source === 'live' && res.data?.token && get().user.role === state.user.role) {
-          const syncedUser: AuthUser = { ...state.user, id: res.data.user?.id || state.user.id };
-          persistSession(syncedUser, res.data.token);
-          set({ user: syncedUser, token: res.data.token });
-        }
-      }
+
+    const needsUpgrade =
+      forceRefresh ||
+      state.token.startsWith('jwt_sandbox_') ||
+      state.token.startsWith('jwt_session_') ||
+      state.token.startsWith('jwt_mock_');
+
+    if (!needsUpgrade) return;
+
+    const preset = PRESET_USERS[state.user.role] || PRESET_USERS.ATTENDEE;
+    const res = await ApiClient.login(preset.email, 'Admin123*');
+    if (res.success && res.source === 'live' && res.data?.token && get().user.role === state.user.role) {
+      const syncedUser: AuthUser = {
+        ...state.user,
+        id: res.data.user?.id || preset.id,
+        email: res.data.user?.email || preset.email,
+      };
+      persistSession(syncedUser, res.data.token);
+      set({ user: syncedUser, token: res.data.token });
     }
   },
 
   logout: () => {
     ApiClient.setToken(null);
     try {
-      localStorage.removeItem('eventos_auth_user');
-      localStorage.removeItem('eventos_auth_token');
+      localStorage.removeItem(STORAGE_USER_KEY);
+      localStorage.removeItem(STORAGE_TOKEN_KEY);
     } catch {
       // ignore
     }
     set({
       user: {
         id: 'guest',
-        name: 'Invitado',
-        email: 'guest@eventos.com',
+        name: 'Guest',
+        email: 'guest@eventpulse.io',
         role: 'ATTENDEE',
       },
       token: '',

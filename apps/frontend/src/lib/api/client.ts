@@ -1,18 +1,7 @@
 /**
- * Centralized API & WebSocket Client Layer
- * Handles communication with the backend (Bun + Hono at http://localhost:4000)
- * Aligned with Agent 1's exact endpoint contracts:
- *   - POST /api/v1/auth/login
- *   - POST /api/v1/auth/sso
- *   - POST /api/v1/events/:eventId/purchase
- *   - GET  /api/v1/tickets/:ticketId/qr
- *   - POST /api/v1/tickets/:ticketId/resell
- *   - POST /api/v1/vouchers/:voucherId/redeem
- *   - POST /api/v1/tickets/check-in
- *   - GET  /api/v1/events/:eventId/telemetry
- *   - POST /api/v1/assistant
- *   - WS   /ws/events/:eventId/telemetry
- * Includes graceful fallback simulation when backend is offline for demo resilience.
+ * Centralized API & Resilient WebSocket Client Layer
+ * Synchronizes state with the EventPulse backend (Bun + Hono at http://localhost:4000)
+ * and falls back gracefully to deterministic local sandbox emulation when offline.
  */
 
 const getApiBaseUrl = (): string => {
@@ -31,6 +20,7 @@ export interface ApiResponse<T = any> {
   data?: T;
   error?: string;
   code?: string;
+  statusCode?: number;
   source: 'live' | 'mock';
 }
 
@@ -47,16 +37,41 @@ export interface AuthResponseData {
   };
 }
 
-export interface PurchaseResponseData {
-  ticket: {
+export interface ServerEventDto {
+  id: string;
+  organizerId: string;
+  title: string;
+  totalCapacity: number;
+  currentCapacity: number;
+  availableTickets: number;
+  ticketPrice: number;
+  version: number;
+  status: string;
+}
+
+export interface ServerTicketDto {
+  id: string;
+  eventId: string;
+  ownerId: string;
+  nationalId: string;
+  ticketTier: 'GENERAL' | 'VIP' | 'BACKSTAGE' | 'EARLY_BIRD';
+  status: 'ISSUED' | 'USED' | 'TRANSFERRED' | 'REVOKED';
+  qrHash: string;
+  version: number;
+  issuedAt: string;
+  usedAt?: string | null;
+  voucher?: {
     id: string;
-    eventId: string;
-    ownerId: string;
-    nationalId: string;
-    ticketTier: string;
-    status: string;
-    voucher?: { id: string; type: string; status: string };
-  };
+    ticketId?: string;
+    type: 'MERCH_DISCOUNT' | 'DRINK_PASS' | 'SNACK_PASS';
+    status: 'ISSUED' | 'REDEEMED' | 'CANCELLED';
+    issuedAt?: string;
+    redeemedAt?: string | null;
+  } | null;
+}
+
+export interface PurchaseResponseData {
+  ticket: ServerTicketDto;
   event: { id: string; availableTickets: number; version: number };
   voucher?: { id: string; type: string; status: string };
   transactionId: string;
@@ -77,6 +92,17 @@ export interface CheckInResponseData {
   totalCapacity: number;
   occupancyPercentage: number;
   alertLevel: string;
+}
+
+export interface VisionCheckOutResponseData {
+  eventId: string;
+  exitedCount: number;
+  previousCapacity: number;
+  currentCapacity: number;
+  totalCapacity: number;
+  occupancyPercentage: number;
+  alertLevel: string;
+  timestamp: string;
 }
 
 export interface ResaleResponseData {
@@ -140,7 +166,6 @@ export class ApiClient {
     }
   }
 
-  // POST /api/v1/auth/login -> { email, password } -> { success, data: { token, expiresIn, tokenType, user } }
   static async login(email: string, password: string): Promise<ApiResponse<AuthResponseData>> {
     try {
       const res = await fetch(`${API_BASE_URL}/api/v1/auth/login`, {
@@ -152,15 +177,16 @@ export class ApiClient {
       const json = await res.json().catch(() => ({}));
       if (res.ok && json.success && json.data?.token) {
         this.setToken(json.data.token);
-        return { success: true, data: json.data, source: 'live' };
+        return { success: true, data: json.data, statusCode: res.status, source: 'live' };
       }
       return {
         success: false,
         error: json.error || `Login failed (${res.status})`,
+        statusCode: res.status,
         source: 'live',
       };
     } catch {
-      // Backend offline: return mock session token for demo continuity
+      // Offline sandbox fallback
     }
 
     const lower = email.toLowerCase();
@@ -172,7 +198,7 @@ export class ApiClient {
       ? 'ORGANIZER'
       : 'ATTENDEE';
 
-    const mockToken = `jwt_live_demo_${role.toLowerCase()}_${Date.now()}`;
+    const mockToken = `jwt_sandbox_${role.toLowerCase()}_${Date.now()}`;
     this.setToken(mockToken);
     return {
       success: true,
@@ -181,7 +207,7 @@ export class ApiClient {
         expiresIn: 3600,
         tokenType: 'Bearer',
         user: {
-          id: `usr_${role.toLowerCase()}_demo`,
+          id: `usr_${role.toLowerCase()}_sandbox`,
           email,
           name: email.split('@')[0],
           role,
@@ -191,7 +217,6 @@ export class ApiClient {
     };
   }
 
-  // POST /api/v1/auth/sso -> { provider, email, name, role }
   static async ssoLogin(payload: {
     provider: string;
     email: string;
@@ -214,15 +239,16 @@ export class ApiClient {
       const json = await res.json().catch(() => ({}));
       if (res.ok && json.success && json.data?.token) {
         this.setToken(json.data.token);
-        return { success: true, data: json.data, source: 'live' };
+        return { success: true, data: json.data, statusCode: res.status, source: 'live' };
       }
       return {
         success: false,
         error: json.error || 'SSO authentication failed',
+        statusCode: res.status,
         source: 'live',
       };
     } catch {
-      // Offline fallback
+      // Offline sandbox fallback
     }
 
     const tokenHint = payload.mockTokenHint || 'sso_token';
@@ -237,7 +263,7 @@ export class ApiClient {
         user: {
           id: `usr_sso_${Date.now()}`,
           email: payload.email,
-          name: payload.name || 'SSO User',
+          name: payload.name || 'Alex Rivera',
           role: payload.role || 'ATTENDEE',
           provider: payload.provider,
         },
@@ -246,7 +272,49 @@ export class ApiClient {
     };
   }
 
-  // POST /api/v1/events/:eventId/purchase -> { nationalId, ticketTier }
+  static async fetchEvents(): Promise<ApiResponse<ServerEventDto[]>> {
+    try {
+      const res = await fetch(`${API_BASE_URL}/api/v1/events`, {
+        method: 'GET',
+        signal: AbortSignal.timeout(2000),
+      });
+      const json = await res.json().catch(() => ({}));
+      if (res.ok && json.success && Array.isArray(json.data)) {
+        return { success: true, data: json.data, statusCode: res.status, source: 'live' };
+      }
+      return {
+        success: false,
+        error: json.error || `Failed to load events (${res.status})`,
+        statusCode: res.status,
+        source: 'live',
+      };
+    } catch {
+      return { success: false, error: 'Backend unreachable', source: 'mock' };
+    }
+  }
+
+  static async fetchTickets(): Promise<ApiResponse<ServerTicketDto[]>> {
+    try {
+      const res = await fetch(`${API_BASE_URL}/api/v1/tickets`, {
+        method: 'GET',
+        headers: this.authHeaders(),
+        signal: AbortSignal.timeout(2000),
+      });
+      const json = await res.json().catch(() => ({}));
+      if (res.ok && json.success && Array.isArray(json.data)) {
+        return { success: true, data: json.data, statusCode: res.status, source: 'live' };
+      }
+      return {
+        success: false,
+        error: json.error || `Failed to load passes (${res.status})`,
+        statusCode: res.status,
+        source: 'live',
+      };
+    } catch {
+      return { success: false, error: 'Backend unreachable', source: 'mock' };
+    }
+  }
+
   static async purchaseTicket(payload: {
     eventId?: string;
     nationalId: string;
@@ -265,15 +333,16 @@ export class ApiClient {
       });
       const json = await res.json().catch(() => ({}));
       if (res.ok && json.success && json.data?.ticket) {
-        return { success: true, data: json.data, source: 'live' };
+        return { success: true, data: json.data, statusCode: res.status, source: 'live' };
       }
       return {
         success: false,
         error: json.error || `Purchase failed (${res.status})`,
+        statusCode: res.status,
         source: 'live',
       };
     } catch {
-      // Deterministic fallback when backend is offline
+      // Deterministic offline fallback
     }
 
     const ticketId = `tck_${Date.now().toString(36)}_${Math.random().toString(36).substring(2, 6)}`;
@@ -288,8 +357,11 @@ export class ApiClient {
           eventId,
           ownerId: 'usr_attendee_001',
           nationalId: payload.nationalId,
-          ticketTier: payload.ticketTier.toUpperCase(),
+          ticketTier: payload.ticketTier.toUpperCase() as ServerTicketDto['ticketTier'],
           status: 'ISSUED',
+          qrHash: `sig_${ticketId}_${payload.nationalId}`,
+          version: 1,
+          issuedAt: new Date().toISOString(),
           voucher: { id: voucherId, type: voucherType, status: 'ISSUED' },
         },
         event: { id: eventId, availableTickets: 49, version: 2 },
@@ -300,7 +372,6 @@ export class ApiClient {
     };
   }
 
-  // GET /api/v1/tickets/:ticketId/qr -> { data: { ticketId, eventId, nationalId, qrToken, expiresIn: 300 } }
   static async fetchQrToken(ticketId: string): Promise<ApiResponse<QrTokenResponseData>> {
     try {
       const res = await fetch(`${API_BASE_URL}/api/v1/tickets/${ticketId}/qr`, {
@@ -310,11 +381,12 @@ export class ApiClient {
       });
       const json = await res.json().catch(() => ({}));
       if (res.ok && json.data?.qrToken) {
-        return { success: true, data: json.data, source: 'live' };
+        return { success: true, data: json.data, statusCode: res.status, source: 'live' };
       }
       return {
         success: false,
         error: json.error || 'Unable to fetch QR token',
+        statusCode: res.status,
         source: 'live',
       };
     } catch {
@@ -345,7 +417,6 @@ export class ApiClient {
     };
   }
 
-  // POST /api/v1/tickets/:ticketId/resell -> { newOwnerId, newNationalId, resalePrice }
   static async resellTicket(
     ticketId: string,
     payload: { newOwnerId: string; newNationalId: string; resalePrice: number }
@@ -359,11 +430,12 @@ export class ApiClient {
       });
       const json = await res.json().catch(() => ({}));
       if (res.ok && json.data) {
-        return { success: true, data: json.data, source: 'live' };
+        return { success: true, data: json.data, statusCode: res.status, source: 'live' };
       }
       return {
         success: false,
         error: json.error || `Resale failed (${res.status})`,
+        statusCode: res.status,
         source: 'live',
       };
     } catch {
@@ -387,7 +459,6 @@ export class ApiClient {
     };
   }
 
-  // POST /api/v1/vouchers/:voucherId/redeem
   static async redeemVoucher(voucherId: string): Promise<ApiResponse<VoucherRedeemResponseData>> {
     try {
       const res = await fetch(`${API_BASE_URL}/api/v1/vouchers/${voucherId}/redeem`, {
@@ -397,11 +468,12 @@ export class ApiClient {
       });
       const json = await res.json().catch(() => ({}));
       if (res.ok && json.data) {
-        return { success: true, data: json.data, source: 'live' };
+        return { success: true, data: json.data, statusCode: res.status, source: 'live' };
       }
       return {
         success: false,
         error: json.error || `Voucher redemption failed (${res.status})`,
+        statusCode: res.status,
         source: 'live',
       };
     } catch {
@@ -423,7 +495,6 @@ export class ApiClient {
     };
   }
 
-  // POST /api/v1/tickets/check-in -> { qrToken }
   static async checkIn(qrToken: string): Promise<ApiResponse<CheckInResponseData>> {
     try {
       const res = await fetch(`${API_BASE_URL}/api/v1/tickets/check-in`, {
@@ -434,24 +505,56 @@ export class ApiClient {
       });
       const json = await res.json().catch(() => ({}));
       if (res.ok && json.data) {
-        return { success: true, data: json.data, source: 'live' };
+        return { success: true, data: json.data, statusCode: res.status, source: 'live' };
       }
       if (res.status === 409) {
         return {
           success: false,
           error: json.error || 'Double entry violation',
           code: json.code || 'DOUBLE_ENTRY_VIOLATION',
+          statusCode: res.status,
           source: 'live',
         };
       }
-      return { success: false, error: json.error || 'Check-in failed', source: 'live' };
+      return {
+        success: false,
+        error: json.error || 'Check-in failed',
+        statusCode: res.status,
+        source: 'live',
+      };
     } catch {
-      // Let the store handle mock fallback when backend is offline
       return { success: false, error: 'Backend unreachable', source: 'mock' };
     }
   }
 
-  // GET /api/v1/events/:eventId/telemetry (HTTP fallback)
+  static async visionCheckOut(payload: {
+    eventId?: string;
+    count?: number;
+  }): Promise<ApiResponse<VisionCheckOutResponseData>> {
+    const eventId = payload.eventId || DEFAULT_EVENT_ID;
+    const count = Math.max(1, payload.count ?? 1);
+    try {
+      const res = await fetch(`${API_BASE_URL}/api/v1/vision/check-out`, {
+        method: 'POST',
+        headers: this.authHeaders(),
+        body: JSON.stringify({ eventId, count }),
+        signal: AbortSignal.timeout(2500),
+      });
+      const json = await res.json().catch(() => ({}));
+      if (res.ok && json.success && json.data) {
+        return { success: true, data: json.data, statusCode: res.status, source: 'live' };
+      }
+      return {
+        success: false,
+        error: json.error || `Vision check-out failed (${res.status})`,
+        statusCode: res.status,
+        source: 'live',
+      };
+    } catch {
+      return { success: false, error: 'Backend unreachable', source: 'mock' };
+    }
+  }
+
   static async fetchTelemetry(eventId?: string): Promise<ApiResponse<TelemetryResponseData>> {
     const eid = eventId || DEFAULT_EVENT_ID;
     try {
@@ -463,16 +566,15 @@ export class ApiClient {
       if (res.ok) {
         const json = await res.json();
         if (json.data) {
-          return { success: true, data: json.data, source: 'live' };
+          return { success: true, data: json.data, statusCode: res.status, source: 'live' };
         }
       }
     } catch {
-      // Fallback
+      // Offline fallback
     }
     return { success: false, source: 'mock' };
   }
 
-  // POST /api/v1/assistant -> { intent, parameters }
   static async askAssistant(intentOrQuery: string): Promise<ApiResponse<AssistantResponseData>> {
     const normalized = intentOrQuery.trim();
     const isListEvents = normalized === 'list_events';
@@ -505,7 +607,7 @@ export class ApiClient {
             )
             .join('\n');
         } else if (json.aiRecommendation !== undefined) {
-          reply = `📊 ${json.eventTitle || DEFAULT_EVENT_ID}\nOccupancy: ${json.currentCapacity}/${json.totalCapacity} (${json.occupancyPercentage}%)\nAlert: ${json.alertLevel}\n💡 ${json.aiRecommendation}`;
+          reply = `${json.eventTitle || DEFAULT_EVENT_ID}\nOccupancy: ${json.currentCapacity}/${json.totalCapacity} (${json.occupancyPercentage}%)\nAlert: ${json.alertLevel}\nRecommendation: ${json.aiRecommendation}`;
         } else {
           reply = json.response || json.reply || json.error || JSON.stringify(json);
         }
@@ -521,14 +623,14 @@ export class ApiClient {
         };
       }
     } catch {
-      // Fallback when backend is offline
+      // Offline fallback
     }
 
     const mockReplies: Record<string, string> = {
       list_events:
-        '📋 Eventos disponibles / Available Events:\n1. Festival Internacional de Innovación y Software 2026 (evt_demo_fest_2026)\n   - Capacity: 2,500 max | Tiers: General ($50), VIP ($120), Backstage ($250)',
+        'Active Events Inventory:\n1. EventPulse Global Summit 2026 (evt_demo_fest_2026)\n   - Capacity: 2,500 | Tiers: GENERAL ($50), VIP ($120), BACKSTAGE ($250)',
       occupancy_status:
-        '📊 Estado de Aforo / Occupancy Status:\nLive metrics displayed in KPI cards above.\nThresholds: 80% Warning | 90% Critical Saturation',
+        'Live Occupancy Status:\nReal-time metrics rendered above.\nAlert Thresholds: >=80% Warning | >=90% Critical Saturation',
     };
 
     return {
@@ -536,7 +638,7 @@ export class ApiClient {
       data: {
         reply:
           mockReplies[requestBody.intent] ||
-          `🤖 Demo AI Assistant ("${normalized}"):\nEvent is active. Real-time telemetry WebSocket and OCC ticket inventory are monitored continuously.`,
+          `AI Operations Assistant ("${normalized}"):\nVenue stream active in offline mode. OCC inventory and anti-replay guards remain ready.`,
         intent: requestBody.intent,
       },
       source: 'mock',
@@ -544,9 +646,8 @@ export class ApiClient {
   }
 }
 
-/**
- * Real-time WebSocket Client with Auto-reconnect and Graceful Mock Telemetry
- */
+export type WebSocketConnectionState = 'CONNECTED' | 'RECONNECTING' | 'SIMULATED';
+
 export type TelemetryCallback = (data: {
   currentCapacity: number;
   totalCapacity: number;
@@ -556,46 +657,65 @@ export type TelemetryCallback = (data: {
     ticketId: string;
     attendeeName: string;
     tier: string;
-    status: 'VALID' | 'DUPLICATE' | 'RESOLD' | 'EXPIRED';
+    status: 'VALID' | 'DUPLICATE' | 'RESOLD' | 'EXPIRED' | 'EGRESS';
     gate: string;
     timestamp: string;
   };
 }) => void;
 
+export type WsStatusCallback = (status: WebSocketConnectionState) => void;
+
 export class TelemetryWebSocketClient {
   private ws: WebSocket | null = null;
   private listeners: Set<TelemetryCallback> = new Set();
+  private statusListeners: Set<WsStatusCallback> = new Set();
   private mockInterval: any = null;
-  private isConnected: boolean = false;
+  private reconnectTimer: any = null;
+  private reconnectAttempts: number = 0;
+  private status: WebSocketConnectionState = 'SIMULATED';
   private isConnecting: boolean = false;
 
   constructor() {
     this.connect();
   }
 
+  private setStatus(nextStatus: WebSocketConnectionState) {
+    this.status = nextStatus;
+    this.statusListeners.forEach((cb) => cb(nextStatus));
+  }
+
   connect() {
     if (typeof window === 'undefined' || typeof WebSocket === 'undefined') return;
-    if (this.isConnected || this.isConnecting) return;
+    if (this.status === 'CONNECTED' || this.isConnecting) return;
+
+    if (this.reconnectTimer) {
+      clearTimeout(this.reconnectTimer);
+      this.reconnectTimer = null;
+    }
 
     const wsUrl = `${API_BASE_URL.replace(/^http/, 'ws')}/ws/events/${DEFAULT_EVENT_ID}/telemetry`;
     this.isConnecting = true;
+
     try {
       this.ws = new WebSocket(wsUrl);
 
       this.ws.onopen = () => {
-        this.isConnected = true;
         this.isConnecting = false;
+        this.reconnectAttempts = 0;
         this.stopMockSimulation();
+        this.setStatus('CONNECTED');
       };
 
       this.ws.onmessage = (event) => {
         try {
           const payload = JSON.parse(event.data);
           if (payload.type === 'SUBSCRIBED') {
-            this.isConnected = true;
+            this.reconnectAttempts = 0;
             this.stopMockSimulation();
+            this.setStatus('CONNECTED');
           } else if (payload.type === 'TELEMETRY_UPDATE' || payload.currentCapacity !== undefined) {
             const totalCap = payload.totalCapacity || 100;
+            const isVisionExit = payload.nationalId === 'CAMERA_VISION_EXIT';
             this.notify({
               currentCapacity: payload.currentCapacity,
               totalCapacity: totalCap,
@@ -605,47 +725,69 @@ export class TelemetryWebSocketClient {
               lastScan: payload.ticketId
                 ? {
                     ticketId: payload.ticketId,
-                    attendeeName: payload.nationalId ? `DNI ${payload.nationalId}` : 'Attendee',
-                    tier: 'General',
-                    status: 'VALID',
-                    gate: 'Turnstile #1',
+                    attendeeName: isVisionExit
+                      ? 'Vision Camera Egress'
+                      : payload.nationalId
+                      ? `ID ${payload.nationalId}`
+                      : 'Attendee',
+                    tier: isVisionExit ? 'EXIT' : 'VERIFIED',
+                    status: isVisionExit ? 'EGRESS' : 'VALID',
+                    gate: isVisionExit ? 'Perimeter Cam' : 'Turnstile #1',
                     timestamp: new Date().toLocaleTimeString(),
                   }
                 : undefined,
             });
           }
         } catch {
-          // ignore
+          // ignore malformed frames
         }
       };
 
       this.ws.onerror = () => {
         this.isConnecting = false;
-        this.fallbackToSimulation();
       };
 
       this.ws.onclose = () => {
-        this.isConnected = false;
         this.isConnecting = false;
-        this.fallbackToSimulation();
+        this.scheduleReconnect();
+        this.startOfflineSimulation();
       };
     } catch {
       this.isConnecting = false;
-      this.fallbackToSimulation();
+      this.scheduleReconnect();
+      this.startOfflineSimulation();
     }
   }
 
+  private scheduleReconnect() {
+    if (typeof window === 'undefined' || typeof WebSocket === 'undefined') return;
+    if (this.reconnectTimer) return;
+
+    this.setStatus('RECONNECTING');
+    const baseDelay = Math.min(15000, 1000 * Math.pow(2, this.reconnectAttempts));
+    const jitter = Math.round(Math.random() * 400);
+    this.reconnectAttempts = Math.min(this.reconnectAttempts + 1, 5);
+
+    this.reconnectTimer = globalThis.setTimeout(() => {
+      this.reconnectTimer = null;
+      this.connect();
+    }, baseDelay + jitter);
+  }
+
   reconnectIfDisconnected() {
-    if (!this.isConnected && !this.isConnecting) {
+    if (this.status !== 'CONNECTED' && !this.isConnecting) {
+      this.reconnectAttempts = 0;
       this.connect();
     }
   }
 
-  private fallbackToSimulation() {
+  private startOfflineSimulation() {
     if (typeof window === 'undefined') return;
     if (this.mockInterval) return;
+
     this.mockInterval = globalThis.setInterval(() => {
-      const randomDelta = Math.random() > 0.6 ? (Math.random() > 0.5 ? 1 : -1) : 0;
+      if (this.status === 'CONNECTED') return;
+      const randomDelta = Math.random() > 0.65 ? (Math.random() > 0.5 ? 1 : -1) : 0;
       if (randomDelta !== 0) {
         this.notify({
           currentCapacity: 1845 + randomDelta,
@@ -654,7 +796,7 @@ export class TelemetryWebSocketClient {
           isLiveWs: false,
         });
       }
-    }, 4500);
+    }, 5000);
   }
 
   private stopMockSimulation() {
@@ -671,6 +813,14 @@ export class TelemetryWebSocketClient {
     };
   }
 
+  subscribeStatus(cb: WsStatusCallback) {
+    this.statusListeners.add(cb);
+    cb(this.status);
+    return () => {
+      this.statusListeners.delete(cb);
+    };
+  }
+
   notify(data: any) {
     this.listeners.forEach((cb) => cb(data));
   }
@@ -682,7 +832,11 @@ export class TelemetryWebSocketClient {
   }
 
   getIsLive(): boolean {
-    return this.isConnected;
+    return this.status === 'CONNECTED';
+  }
+
+  getStatus(): WebSocketConnectionState {
+    return this.status;
   }
 }
 

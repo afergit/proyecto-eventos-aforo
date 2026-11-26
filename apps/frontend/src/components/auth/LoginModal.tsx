@@ -1,7 +1,8 @@
 import React, { useState } from 'react';
-import { X, ShieldCheck, UserCheck, Sparkles, KeyRound, Mail, Lock, AlertCircle } from 'lucide-react';
+import { X, ShieldCheck, UserCheck, Sparkles, KeyRound, Mail, Lock, AlertCircle, Loader2 } from 'lucide-react';
 import { useI18nStore } from '../../lib/i18n/useI18n';
 import { useAuthStore, type UserRole } from '../../stores/authStore';
+import { notifyToast } from '../../stores/toastStore';
 
 interface LoginModalProps {
   isOpen: boolean;
@@ -12,7 +13,7 @@ export const LoginModal: React.FC<LoginModalProps> = ({ isOpen, onClose }) => {
   const { t } = useI18nStore();
   const { loginWithCredentials, loginWithGoogleSSO, loginAsPreset, isLoading } = useAuthStore();
 
-  const [email, setEmail] = useState<string>('user@eventos.com');
+  const [email, setEmail] = useState<string>('alex.rivera@eventpulse.io');
   const [password, setPassword] = useState<string>('Admin123*');
   const [loginError, setLoginError] = useState<string | null>(null);
 
@@ -23,6 +24,11 @@ export const LoginModal: React.FC<LoginModalProps> = ({ isOpen, onClose }) => {
     setLoginError(null);
     const result = await loginWithCredentials(email, password);
     if (result.success) {
+      notifyToast({
+        variant: 'success',
+        title: t.common.success,
+        description: email.trim(),
+      });
       onClose();
     } else {
       setLoginError(result.error || 'Authentication failed');
@@ -32,44 +38,54 @@ export const LoginModal: React.FC<LoginModalProps> = ({ isOpen, onClose }) => {
   const handleGoogleSSO = async () => {
     setLoginError(null);
     await loginWithGoogleSSO();
+    notifyToast({
+      variant: 'success',
+      title: 'SSO Authenticated',
+      description: 'alex.rivera@eventpulse.io',
+    });
     onClose();
   };
 
   const handleSelectRole = (role: UserRole) => {
     setLoginError(null);
     loginAsPreset(role);
+    notifyToast({
+      variant: 'info',
+      title: `${t.common.role}: ${t.common.roles[role]}`,
+    });
     onClose();
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/80 backdrop-blur-sm animate-in fade-in duration-200 overflow-y-auto">
-      <div className="relative w-full max-w-md bg-slate-900 border border-slate-800 rounded-2xl p-6 shadow-2xl my-auto">
-        {/* Close Button */}
+    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-md overflow-y-auto">
+      <div className="relative w-full max-w-md bg-zinc-950 border border-white/15 rounded-2xl p-6 shadow-2xl my-auto">
         <button
+          type="button"
           onClick={onClose}
-          className="absolute top-4 right-4 p-1.5 rounded-lg text-slate-400 hover:text-white hover:bg-slate-800 transition-colors"
+          aria-label={t.common.close}
+          className="absolute top-4 right-4 p-2 rounded-lg text-zinc-400 hover:text-white hover:bg-white/5 transition-colors"
         >
           <X className="w-5 h-5" />
         </button>
 
-        {/* Header */}
         <div className="text-center mb-5">
-          <div className="w-11 h-11 mx-auto mb-2.5 rounded-2xl bg-emerald-500/10 border border-emerald-500/30 flex items-center justify-center text-emerald-400">
+          <div className="w-11 h-11 mx-auto mb-2.5 rounded-2xl bg-emerald-500/10 border border-emerald-500/25 flex items-center justify-center text-emerald-400">
             <KeyRound className="w-5 h-5" />
           </div>
           <h3 className="text-lg font-bold text-white tracking-tight">
             {t.auth.modalTitle}
           </h3>
-          <p className="text-xs text-slate-400 mt-1">
+          <p className="text-xs text-zinc-400 mt-1">
             {t.auth.modalSubtitle}
           </p>
         </div>
 
-        {/* Google / Institutional SSO Button */}
+        {/* Federated SSO Button */}
         <button
+          type="button"
           onClick={handleGoogleSSO}
           disabled={isLoading}
-          className="w-full flex items-center justify-center gap-3 py-2.5 px-4 rounded-xl bg-white text-slate-900 hover:bg-slate-100 font-semibold text-sm transition-all shadow-md active:scale-[0.98] disabled:opacity-50"
+          className="w-full min-h-[44px] flex items-center justify-center gap-3 py-2.5 px-4 rounded-xl bg-white text-zinc-950 hover:bg-zinc-100 font-semibold text-sm transition-all shadow-md active:scale-[0.98] disabled:opacity-50"
         >
           <svg className="w-4 h-4" viewBox="0 0 24 24">
             <path
@@ -92,15 +108,15 @@ export const LoginModal: React.FC<LoginModalProps> = ({ isOpen, onClose }) => {
           <span>{t.auth.ssoButton}</span>
         </button>
 
-        {/* Traditional Email/Password Form (POST /api/v1/auth/login) */}
-        <form onSubmit={handleTraditionalSubmit} className="mt-4 p-3.5 rounded-xl bg-slate-950/70 border border-slate-800 space-y-2.5">
-          <p className="text-[11px] font-semibold text-slate-300">
+        {/* Corporate Credential Form */}
+        <form onSubmit={handleTraditionalSubmit} className="mt-4 p-3.5 rounded-xl bg-white/[0.03] border border-white/10 space-y-2.5">
+          <p className="text-[11px] font-semibold text-zinc-300">
             {t.auth.traditionalLoginTitle}
           </p>
 
           <div className="space-y-2">
             <div className="relative">
-              <Mail className="w-3.5 h-3.5 text-slate-500 absolute left-3 top-2.5" />
+              <Mail className="w-3.5 h-3.5 text-zinc-500 absolute left-3 top-3.5" />
               <input
                 type="email"
                 required
@@ -108,11 +124,11 @@ export const LoginModal: React.FC<LoginModalProps> = ({ isOpen, onClose }) => {
                 onChange={(e) => setEmail(e.target.value)}
                 aria-label={t.auth.emailLabel}
                 placeholder={t.auth.emailLabel}
-                className="w-full bg-slate-900 border border-slate-800 rounded-lg pl-8 pr-3 py-2 text-xs text-white focus:outline-none focus:border-emerald-500"
+                className="w-full min-h-[42px] bg-black/50 border border-white/10 rounded-lg pl-8 pr-3 py-2 text-xs text-white focus:outline-none focus:border-emerald-500"
               />
             </div>
             <div className="relative">
-              <Lock className="w-3.5 h-3.5 text-slate-500 absolute left-3 top-2.5" />
+              <Lock className="w-3.5 h-3.5 text-zinc-500 absolute left-3 top-3.5" />
               <input
                 type="password"
                 required
@@ -120,13 +136,13 @@ export const LoginModal: React.FC<LoginModalProps> = ({ isOpen, onClose }) => {
                 onChange={(e) => setPassword(e.target.value)}
                 aria-label={t.auth.passwordLabel}
                 placeholder={t.auth.passwordLabel}
-                className="w-full bg-slate-900 border border-slate-800 rounded-lg pl-8 pr-3 py-2 text-xs text-white focus:outline-none focus:border-emerald-500"
+                className="w-full min-h-[42px] bg-black/50 border border-white/10 rounded-lg pl-8 pr-3 py-2 text-xs text-white focus:outline-none focus:border-emerald-500"
               />
             </div>
           </div>
 
           {loginError && (
-            <div className="flex items-center gap-1.5 text-[11px] text-rose-400 bg-rose-500/10 border border-rose-500/30 rounded-lg px-2.5 py-1.5">
+            <div className="flex items-center gap-1.5 text-[11px] text-rose-300 bg-rose-500/10 border border-rose-500/30 rounded-lg px-2.5 py-2">
               <AlertCircle className="w-3.5 h-3.5 shrink-0" />
               <span>{loginError}</span>
             </div>
@@ -135,77 +151,69 @@ export const LoginModal: React.FC<LoginModalProps> = ({ isOpen, onClose }) => {
           <button
             type="submit"
             disabled={isLoading}
-            className="w-full py-2 px-3 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-semibold transition-all disabled:opacity-50"
+            className="w-full min-h-[44px] py-2 px-3 rounded-lg bg-emerald-500 hover:bg-emerald-400 text-zinc-950 text-xs font-semibold transition-all disabled:opacity-50 flex items-center justify-center gap-1.5"
           >
-            {isLoading ? t.common.loading : t.auth.signInButton}
+            {isLoading && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
+            <span>{isLoading ? t.common.loading : t.auth.signInButton}</span>
           </button>
 
-          <p className="text-[10px] text-slate-500 font-mono leading-snug">
+          <p className="text-[10px] text-zinc-500 font-mono leading-snug">
             {t.auth.credentialsHint}
           </p>
         </form>
 
         <div className="relative my-4">
           <div className="absolute inset-0 flex items-center">
-            <div className="w-full border-t border-slate-800" />
+            <div className="w-full border-t border-white/10" />
           </div>
           <div className="relative flex justify-center text-[11px]">
-            <span className="bg-slate-900 px-3 text-slate-500 uppercase tracking-wider font-semibold">
+            <span className="bg-zinc-950 px-3 text-zinc-500 uppercase tracking-wider font-semibold">
               {t.auth.quickProfilesTitle}
             </span>
           </div>
         </div>
 
-        {/* Preset Roles for 5-Minute Demo */}
+        {/* Operational Role Switcher */}
         <div className="space-y-2">
           <button
+            type="button"
             onClick={() => handleSelectRole('ATTENDEE')}
-            className="w-full flex items-start gap-3 p-2.5 rounded-xl bg-slate-950/60 hover:bg-slate-800/80 border border-slate-800 text-left transition-all group"
+            className="w-full min-h-[44px] flex items-start gap-3 p-2.5 rounded-xl bg-white/[0.02] hover:bg-white/[0.06] border border-white/10 text-left transition-all group"
           >
-            <div className="p-2 rounded-lg bg-emerald-500/10 text-emerald-400 group-hover:bg-emerald-500/20 mt-0.5">
+            <div className="p-2 rounded-lg bg-emerald-500/10 text-emerald-400 mt-0.5">
               <UserCheck className="w-4 h-4" />
             </div>
             <div>
-              <p className="text-xs font-semibold text-white">
-                {t.auth.attendeeProfile}
-              </p>
-              <p className="text-[11px] text-slate-400 leading-snug">
-                {t.auth.attendeeDesc}
-              </p>
+              <p className="text-xs font-semibold text-white">{t.auth.attendeeProfile}</p>
+              <p className="text-[11px] text-zinc-400 leading-snug">{t.auth.attendeeDesc}</p>
             </div>
           </button>
 
           <button
+            type="button"
             onClick={() => handleSelectRole('STAFF')}
-            className="w-full flex items-start gap-3 p-2.5 rounded-xl bg-slate-950/60 hover:bg-slate-800/80 border border-slate-800 text-left transition-all group"
+            className="w-full min-h-[44px] flex items-start gap-3 p-2.5 rounded-xl bg-white/[0.02] hover:bg-white/[0.06] border border-white/10 text-left transition-all group"
           >
-            <div className="p-2 rounded-lg bg-amber-500/10 text-amber-400 group-hover:bg-amber-500/20 mt-0.5">
+            <div className="p-2 rounded-lg bg-amber-500/10 text-amber-400 mt-0.5">
               <ShieldCheck className="w-4 h-4" />
             </div>
             <div>
-              <p className="text-xs font-semibold text-white">
-                {t.auth.staffProfile}
-              </p>
-              <p className="text-[11px] text-slate-400 leading-snug">
-                {t.auth.staffDesc}
-              </p>
+              <p className="text-xs font-semibold text-white">{t.auth.staffProfile}</p>
+              <p className="text-[11px] text-zinc-400 leading-snug">{t.auth.staffDesc}</p>
             </div>
           </button>
 
           <button
+            type="button"
             onClick={() => handleSelectRole('ORGANIZER')}
-            className="w-full flex items-start gap-3 p-2.5 rounded-xl bg-slate-950/60 hover:bg-slate-800/80 border border-slate-800 text-left transition-all group"
+            className="w-full min-h-[44px] flex items-start gap-3 p-2.5 rounded-xl bg-white/[0.02] hover:bg-white/[0.06] border border-white/10 text-left transition-all group"
           >
-            <div className="p-2 rounded-lg bg-blue-500/10 text-blue-400 group-hover:bg-blue-500/20 mt-0.5">
+            <div className="p-2 rounded-lg bg-sky-500/10 text-sky-400 mt-0.5">
               <Sparkles className="w-4 h-4" />
             </div>
             <div>
-              <p className="text-xs font-semibold text-white">
-                {t.auth.organizerProfile}
-              </p>
-              <p className="text-[11px] text-slate-400 leading-snug">
-                {t.auth.organizerDesc}
-              </p>
+              <p className="text-xs font-semibold text-white">{t.auth.organizerProfile}</p>
+              <p className="text-[11px] text-zinc-400 leading-snug">{t.auth.organizerDesc}</p>
             </div>
           </button>
         </div>
