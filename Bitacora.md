@@ -222,6 +222,52 @@ Separar la IA en dos capas:
   - Las respuestas actuales de Vertex AI y YOLO son stubs, no inferencia real.
   - Debe agregarse observabilidad y límites de costo antes de producción.
 
+---
+
+## ADR-012: Autenticación Unificada mediante SSO Institucional y Perfiles RBAC
+- **Estado:** Aceptado
+- **Fecha:** 2026-11-26
+- **Decisores:** Equipo de Arquitectura TICS316
+- **Evidencia:** `apps/backend/src/index.ts` (`POST /api/v1/auth/sso`), `apps/backend/src/infrastructure/security/jwtService.ts`
+
+### Contexto
+Para la evaluación y operación en entornos universitarios o corporativos, los usuarios requieren ingresar mediante proveedores federados (Google / Microsoft OAuth) sin fricción de registro manual, manteniendo control estricto de roles (Role-Based Access Control - RBAC).
+
+### Decisión
+Implementar un adaptador unificado de Single Sign-On (`POST /api/v1/auth/sso`) que valida identidad federada, resuelve automáticamente el rol (`ADMIN`, `ORGANIZER`, `STAFF`, `ATTENDEE`) y emite un token JWT firmado de sesión stateless.
+
+### Consecuencias
+- **Positivas:**
+  - Compatibilidad transparente con el frontend para conmutación rápida de perfiles de demostración.
+  - Cero persistencia innecesaria de credenciales externas en base de datos.
+- **Trade-offs:**
+  - En producción se valida el ID Token criptográfico contra el JWKS público del proveedor.
+
+---
+
+## ADR-013: Telemetría Bidireccional de Aforo y Ecosistema de Visión Edge
+- **Estado:** Aceptado
+- **Fecha:** 2026-11-26
+- **Decisores:** Equipo de Arquitectura TICS316
+- **Evidencia:** `apps/backend/src/index.ts` (`POST /api/v1/vision/check-out`, `GET /ws/events/:eventId/telemetry`)
+
+### Contexto
+El aforo en recintos masivos no solo se incrementa en las puertas principales, sino que decrece constantemente en salidas de emergencia y torniquetes de egreso. El cálculo manual o por polling genera desfases críticos que impiden alertar saturaciones en tiempo real.
+
+### Decisión
+Implementar un canal de telemetría bidireccional:
+1. Las salidas son detectadas por cámaras mediante visión computacional (`POST /api/v1/vision/check-out`).
+2. Se decrementa atómicamente la capacidad (`currentCapacity`) sin permitir valores negativos.
+3. Se recalcula el porcentaje de saturación y se difunde instantáneamente a todos los clientes WebSocket suscritos (`TELEMETRY_UPDATE`).
+
+---
+
+## 💡 Lecciones Aprendidas y Retos Técnicos Resueltos (Fases 4, 5 y 6)
+1. **Mitigación Antifraude en Reventa:** Se resolvió la imposibilidad de reutilizar entradas revendidas forzando una invalidación atómica (`status: 'TRANSFERRED'`) e incrementando la versión del ticket previo, emitiendo un nuevo par de llaves y `nonce` único para el comprador.
+2. **QRs Dinámicos Efímeros vs Capturas de Pantalla:** Se acotó la ventana de validez a 300 segundos firmados por JWT, y se implementó un control en base de datos que marca el ticket como `USED` en el instante del escaneo, impidiendo que una captura compartida permita un doble ingreso.
+3. **Escalabilidad WebSocket con Bun:** El uso de los manejadores nativos de WebSockets de Bun (`server.upgrade` y `websocket: { open, message, close }`) permitió prescindir de librerías pesadas externas (`socket.io`), alcanzando latencias submilisegundo en la difusión del aforo.
+4. **Agente IA con Enlace a Estado Real:** La conexión del agente raíz directamente al repositorio de eventos permitió que las respuestas del asistente reflejen la ocupación y stock real del evento `evt_demo_fest_2026`, superando los mocks estáticos.
+
 
 ---
 

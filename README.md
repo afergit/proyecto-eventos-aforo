@@ -101,7 +101,7 @@ Ran 13 tests across 3 files.
 - [x] **Fase 1:** Infraestructura Base, Monorepo, Hono API, i18n Nativo, SSO Base y ADRs iniciales.
 - [x] **Fase 2:** Identidad, Auth (JWT + Hashing Salt), Azure Blob Storage, Structured Logs.
 - [x] **Fase 3:** Core Transaccional: Concurrencia masiva, Optimistic Locking & Schema SQL ACID.
-- [~] **Fase 4:** Motor de QRs Dinámicos Criptográficos & Reventa Atómica Antifraude (servicios base, rutas y pruebas pendientes).
-- [~] **Fase 5:** Arquitectura Event-Driven (WebSockets) & Telemetría Aforo en Vivo (EventBus base, servidor WS pendiente).
-- [~] **Fase 6:** Ecosistema IA: Agente raíz y adaptadores Vertex AI / YOLO (stubs, inferencia real pendiente).
-- [ ] **Fase 7:** Validación OWASP Top 10, Cobertura Testing Bun & Demo Técnica.
+- [x] **Fase 4:** Motor de QRs Dinámicos Criptográficos & Reventa Atómica Antifraude con Vouchers.
+- [x] **Fase 5:** Arquitectura Event-Driven (WebSockets nativos de Bun) & Telemetría Aforo en Vivo.
+- [x] **Fase 6:** Ecosistema IA: Agente raíz con inventario real y telemetría de salida por Visión Edge.
+- [ ] **Fase 7:** Validación OWASP Top 10, Cobertura Testing Bun & Demo Técnica en Vivo.

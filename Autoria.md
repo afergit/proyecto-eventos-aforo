@@ -12,10 +12,10 @@
 | **Fase 1** | Infraestructura Base: Monorepo, Bun + Hono API, Clean Architecture, i18n nativo, SSO Base | `2f8c7ab` | `bun test`: 2 pass (Health & OWASP Secure Headers) | Completado |
 | **Fase 2** | Identidad, Auth (JWT + Hashing Argon2id), Azure Blob Storage (SAS), Structured Logs | `e854291` | Suite acumulada: 13 pass, 0 fail (Security, JWT & Storage) | Completado |
 | **Fase 3** | Core Transaccional: Concurrencia masiva, Optimistic Locking & Schema SQL ACID | `f4df159` | 13 pass, 0 fail; incluye 3 pruebas de concurrencia / anti-sobreventa | Completado |
-| **Fase 4** | Motor QRs Dinámicos Criptográficos & Contrato de Reventa Atómica Antifraude | `809b8ab` | Sin pruebas dedicadas de QR ni de reventa | Parcial |
-| **Fase 5** | Arquitectura Event-Driven (EventBus) & Telemetría de Aforo en Vivo | `64d678c` | Sin pruebas dedicadas de EventBus ni de WebSocket | Parcial |
-| **Fase 6** | Ecosistema IA: Agente raíz, adaptador Vertex AI y stub de Visión YOLO | `7069f6e`, `f1a6401` | 13 pass, 0 fail; sin pruebas dedicadas de IA | Parcial (stubs) |
-| **Fase 7** | Validación OWASP Top 10, Cobertura Testing Bun & Demo Técnica | Pendiente | Pendiente | Pendiente |
+| **Fase 4** | Motor QRs Dinámicos Criptográficos & Reventa Atómica Antifraude con Vouchers | `7780f05` | `bun test`: 7 pass (QR firmado, DNI, canje de voucher y reventa antifraude) | Completado |
+| **Fase 5** | Arquitectura Event-Driven (EventBus) & Telemetría de Aforo con WebSockets | `5b1b608` | `bun test`: 6 pass (Check-in atómico, anti-doble ingreso, alertas de saturación 80%/90% y WS broadcast) | Completado |
+| **Fase 6** | Ecosistema IA & Visión: Agente con inventario real, SSO Institucional y Check-Out Visión | `5ac520f`, `68247c1` | `bun test`: 8 pass (SSO, persistencia GET, queries dinámicas IA y salida por cámara) | Completado |
+| **Fase 7** | Validación OWASP Top 10, Cobertura Testing Bun & Demo Técnica | Pendiente | Suite global: 46 pass / 0 fail, 187 expect() | En preparación para Demo |
 
 ---
 
@@ -28,7 +28,8 @@
 | **Semana 1** | 2026-10-29 | Configuración del monorepo, Bun/Hono, Clean Architecture, i18n; Argon2id, JWT, Azure SAS; Optimistic Locking; contrato de QR y EventBus | `2f8c7ab`, `e854291`, `f4df159`, `809b8ab`, `64d678c` | Fases 1–3 completas; Fases 4–5 con contratos y servicios base, pendientes de rutas y pruebas |
 | **Semana 2** | 2026-10-30 | Agente raíz de IA, adaptador Vertex AI con mock, stub YOLO y ruta `/api/v1/assistant` | `7069f6e`, `f1a6401` | Fase 6 con degradación controlada; pendiente inferencia real y pruebas dedicadas |
 | **Semana 3** | 2026-11-05 | Consolidación de estado técnico, resolución de dependencias (`bun install`), normalización de rutas en `index.ts`, documentación de ADR-008 a ADR-011 y actualización de trazabilidad | Registrado y sincronizado | Suite 13 pass / 0 fail; build y servidor en puerto 4000 verificados |
-| **Semana 4** | 2026-11-26 | **Agente 2 (Frontend UI/UX):** Implementación de `apps/frontend` para la Demo Técnica en vivo (React 18 + Vite + Tailwind + Zustand). Vistas de Asistente (catálogo, DNI/voucher, QR rotativo 30s, reventa), Staff de Puerta (lector check-in y detección de fraude/duplicados) y Organizador (telemetría de aforo en vivo y alertas de saturación). Motor i18n nativo ES/EN, SSO demo y cliente HTTP/WS con fallback resiliente. | Archivos en `apps/frontend/`, ADR-012 | 12 pass frontend en `bun test` (suite monorepo: 38 pass / 0 fail), build completado en 7.6s |
+| **Semana 4 (Frontend)** | 2026-11-26 | **Agente 2 (Frontend UI/UX):** Implementación de `apps/frontend` para la Demo Técnica en vivo (React 18 + Vite + Tailwind + Zustand). Vistas de Asistente (catálogo, DNI/voucher, QR rotativo 30s, reventa), Staff de Puerta (lector check-in y detección de fraude/duplicados) y Organizador (telemetría de aforo en vivo y alertas de saturación). Motor i18n nativo ES/EN, SSO demo y cliente HTTP/WS con fallback resiliente. | Archivos en `apps/frontend/`, ADR-012 | 12 pass frontend en `bun test` |
+| **Semana 4 (Backend)** | 2026-11-26 | **Agente 1 (Backend Core):** Implementación completa de Fases 4, 5 y 6: QRs dinámicos criptográficos con DNI, reventa atómica, vouchers internos, check-in atómico con EventBus, servidor WebSocket nativo en Bun, autenticación SSO, credenciales demo, endpoints GET y check-out por visión artificial. | `7780f05`, `5b1b608`, `5ac520f`, `68247c1`, ADR-012, ADR-013 | Suite backend: 34 pass / 0 fail, 138 expect(). Suite monorepo completa: 46 pass / 0 fail. |
 
 **Horas dedicadas por semana:** por registrar.
 
