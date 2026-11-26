@@ -11,7 +11,7 @@ describe('Custom Multilanguage Engine (Zero-External-APIs)', () => {
     const state = useI18nStore.getState();
     expect(state.locale).toBe('es');
     expect(state.t.common.appName).toBe(es.common.appName);
-    expect(state.t.nav.catalog).toBe('Catálogo de Eventos');
+    expect(state.t.nav.catalog).toBe('Wallet & Marketplace');
   });
 
   it('switches to English when setLocale is called', () => {
@@ -19,7 +19,7 @@ describe('Custom Multilanguage Engine (Zero-External-APIs)', () => {
     const state = useI18nStore.getState();
     expect(state.locale).toBe('en');
     expect(state.t.common.appName).toBe(en.common.appName);
-    expect(state.t.nav.catalog).toBe('Event Catalog');
+    expect(state.t.nav.gateCheckIn).toBe('Access Gate');
   });
 
   it('toggles seamlessly between ES and EN via toggleLocale', () => {
@@ -30,7 +30,7 @@ describe('Custom Multilanguage Engine (Zero-External-APIs)', () => {
     expect(useI18nStore.getState().locale).toBe('es');
   });
 
-  it('contains identical dictionary structures for ES and EN without missing keys', () => {
+  it('maintains identical dictionary structures across ES and EN with zero missing keys', () => {
     const esKeys = Object.keys(es) as (keyof typeof es)[];
     const enKeys = Object.keys(en) as (keyof typeof en)[];
 
