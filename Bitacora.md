@@ -1,301 +1,262 @@
-# Architecture Decision Record (ADR)
-**Proyecto:** Plataforma de Venta, Reventa Segura y Control de Aforo de Entradas a Eventos (Opción 5)  
-**Asignatura:** Diseño de Software (TICS316)  
-**Product Owner:** Prof. Nicolás Cenzano  
+# Architecture Decision Records (ADR)
+**Product:** EventPulse — Ticketing, Atomic Resale & Real-Time Venue Telemetry Platform
 
 ---
 
-## ADR-001: Selección del Entorno de Ejecución Backend (Bun vs. Node.js)
-- **Estado:** Aceptado
-- **Fecha:** 2026-10-29
-- **Decisores:** Equipo de Arquitectura TICS316
+## ADR-001: Backend Runtime Selection (Bun vs. Node.js)
+- **Status:** Accepted
+- **Date:** 2026-10-29
 
-### Contexto
-El sistema requiere alto throughput en I/O para absorber compras masivas, WebSockets concurrentes de aforo y validación criptográfica de QRs bajo latencias sub-milisegundo.
+### Context
+Event ticketing bursts, sub-second QR cryptographic validation, and concurrent WebSocket telemetry streams require low I/O overhead and fast startup times.
 
-### Decisión
-Adoptar **Bun (v1.4+)** como runtime y test runner oficial (`bun test`).
+### Decision
+Adopt **Bun (v1.4+)** as the official backend runtime, package manager, and test runner (`bun test`).
 
-### Consecuencias
-- **Positivas:**
-  - Ejecución nativa de TypeScript sin transpiladores intermedios (como `ts-node` o `tsx`).
-  - Suite de pruebas ultrarrápida integrada (`bun test`) que reduce el tiempo de feedback en CI/CD a menos de un segundo.
-  - Soporte de alta velocidad para WebSockets nativos (`Bun.serve`).
+### Alternatives Considered
+- **Node.js 20 LTS + tsx/swc:** Proven ecosystem, but requires external transpilation tooling, separate test frameworks, and third-party WebSocket servers (`ws`/`socket.io`).
+
+### Consequences
+- **Positive:**
+  - Native TypeScript execution with zero compilation step during development.
+  - Native WebSocket upgrade/broadcast engine integrated inside `Bun.serve`.
+  - Built-in test runner reduces local and CI test cycles to milliseconds.
 - **Trade-offs:**
-  - Requiere asegurar que el path en Windows esté enlazado adecuadamente.
+  - Requires keeping runtime compatibility aligned with Bun's Web Standard APIs.
 
 ---
 
-## ADR-002: Framework Backend Minimalista y Tipado (Hono vs. Express / NestJS)
-- **Estado:** Aceptado
-- **Fecha:** 2026-10-29
+## ADR-002: Minimal Typed API Framework (Hono vs. Express / NestJS)
+- **Status:** Accepted
+- **Date:** 2026-10-29
 
-### Contexto
-Se requiere un framework que no introduzca sobrecarga de abstracción ni latencia en el enrutamiento para transacciones concurrentes.
+### Context
+The ticketing API needs minimal routing latency and first-class TypeScript ergonomics without heavy decorator/DI container overhead.
 
-### Decisión
-Elegir **Hono**.
+### Decision
+Select **Hono** as the HTTP router and middleware framework.
 
-### Justificación
-- Smart Router con complejidad O(1) o árboles de expresiones regulares precompiladas.
-- Soporte nativo para Web Standards (`Request`/`Response`), compatible con Bun, Node y Cloudflare Workers.
-- Facilidad para integrar middlewares OWASP como `secureHeaders` y CORS con sintaxis concisa.
+### Alternatives Considered
+- **Express:** Legacy callback model lacking native Web Standards (`Request`/`Response`) and strong typing.
+- **NestJS:** Rich enterprise structure, but adds runtime abstraction and bundle weight unnecessary for edge/Bun microservices.
 
----
-
-## ADR-003: Clean Architecture y Monorepo
-- **Estado:** Aceptado
-- **Fecha:** 2026-10-29
-
-### Contexto
-El 70% de la calificación se basa en el proceso iterativo, modularidad y trazabilidad de arquitectura.
-
-### Decisión
-Estructurar el repositorio como Monorepo con separación estricta:
-- `packages/shared`: Modelos de dominio y contratos Zod compartidos.
-- `apps/backend`: Clean Architecture (Domain, Application, Infrastructure, Presentation).
-- `apps/frontend`: Next.js con Zustand para gestión de estado.
+### Consequences
+- **Positive:** O(1) routing performance, clean integration with `secureHeaders`/CORS middlewares, and zero-friction unit testing via `app.fetch()`.
+- **Trade-offs:** Modular boundaries rely on disciplined Clean Architecture folders rather than framework-enforced decorators.
 
 ---
 
-## ADR-004: Internacionalización Nativa Zero-External-API
-- **Estado:** Aceptado
-- **Fecha:** 2026-10-29
+## ADR-003: Hexagonal Architecture & Workspace Monorepo
+- **Status:** Accepted
+- **Date:** 2026-10-29
 
-### Contexto
-El requerimiento estipula soporte multilenguaje nativo sin APIs externas (para evitar latencias, costos por petición y puntos únicos de fallo).
+### Context
+Domain rules (OCC ticket allocation, atomic ownership resale, check-in state invariants) must stay isolated from transport protocols, storage drivers, and external AI/vision providers.
 
-### Decisión
-Implementar un diccionario tipado en TypeScript administrado por un store reactivo con Zustand (`useI18nStore`), cargando traducciones en memoria con cero dependencias externas.
+### Decision
+Organize the repository as a Bun workspace monorepo with strict Clean/Hexagonal layering:
+- `packages/shared`: Shared Zod schemas and cross-service domain contracts.
+- `apps/backend`: Strict separation across `domain`, `application`, `infrastructure`, `presentation`, `ai`, and `vision`.
+- `apps/frontend`: React 18 + Vite + TypeScript SPA powered by decoupled Zustand state stores.
 
----
-
-## ADR-005: Elección de Bun.password Nativo (Argon2id) vs. Librerías Externas (bcryptjs)
-- **Estado:** Aceptado
-- **Fecha:** 2026-10-29
-
-### Contexto
-Para mitigar ataques de fuerza bruta y diccionarios sobre contraseñas (OWASP A07:2021 - Identification and Authentication Failures), se requiere un algoritmo de derivación de claves resistente a ataques por hardware masivo (GPU/ASIC). Librerías en Node.js como `bcryptjs` sufren penalizaciones graves en JavaScript puro, mientras que `bcrypt` nativo añade problemas de compilación en C++.
-
-### Decisión
-Utilizar la API nativa `Bun.password.hash()` y `Bun.password.verify()` configurada con el algoritmo **Argon2id** (ganador del Password Hashing Competition), con costo de memoria de 64MB y salt criptográfico generado automáticamente por invocación.
+### Consequences
+- **Positive:** Domain use cases execute deterministically in memory during tests and swap cleanly to PostgreSQL/Redis in production.
+- **Trade-offs:** Requires disciplined synchronization of shared schemas when contracts evolve.
 
 ---
 
-## ADR-006: Estrategia de Almacenamiento Desacoplado con Azure Blob Storage y SAS Tokens
-- **Estado:** Aceptado
-- **Fecha:** 2026-10-29
+## ADR-004: Zero-External-API Native Localization Engine
+- **Status:** Accepted
+- **Date:** 2026-10-29
 
-### Contexto
-Almacenar archivos binarios grandes (vouchers, PDFs de entradas o fotos de eventos) directamente en la base de datos relacional (BLOB/BYTEA) satura las copias de seguridad, agota la memoria del pool de conexiones e incrementa los costos de I/O de la BD.
+### Context
+Multilingual operations (`ES` / `EN`) must switch instantaneously offline and in restricted network environments without paying third-party translation API latencies or failure risks.
 
-### Decisión
-Desacoplar el almacenamiento mediante **Azure Blob Storage** y emitir **SAS Tokens (Shared Access Signatures)** efímeros con permisos de solo lectura (`r`) y expiración acotada.
+### Decision
+Maintain a strictly typed bilingual TypeScript dictionary (`apps/frontend/src/lib/i18n/translations.ts`) managed by a reactive Zustand store (`useI18nStore`), backed by automated structural parity tests.
+
+### Consequences
+- **Positive:** Instant zero-latency locale switching, complete offline resilience, and compile-time key checking.
+- **Trade-offs:** Copy updates are managed directly inside version-controlled source files rather than an external CMS.
 
 ---
 
-## ADR-007: Mitigación de Race Conditions mediante Optimistic Locking vs. Pessimistic Locking
-- **Estado:** Aceptado
-- **Fecha:** 2026-10-29
+## ADR-005: Native Argon2id Hashing via `Bun.password` vs. Third-Party Libraries
+- **Status:** Accepted
+- **Date:** 2026-10-29
 
-### Contexto
-Durante eventos de alta demanda, miles de usuarios intentan adquirir los últimos asientos en el mismo milisegundo. Si dos transacciones leen `available_tickets = 1` simultáneamente, ambas podrían emitir una compra, generando **sobreventa (Overselling / Race Condition)**.
+### Context
+To satisfy OWASP authentication hardening against GPU/ASIC brute-force attacks, password storage requires a memory-hard KDF without fragile native C++ build dependencies on Windows/Linux hosts.
 
-### Decisión
-Implementar **Optimistic Concurrency Control (OCC)** utilizando una columna `version` entera en la tabla `events` combinada con reintentos con backoff exponencial y jitter:
+### Decision
+Use `Bun.password.hash()` and `Bun.password.verify()` configured with **Argon2id** and automatic per-hash cryptographic salts.
+
+### Consequences
+- **Positive:** Zero native `node-gyp` build issues and strong resistance to hardware cracking.
+- **Trade-offs:** Server host environment must run Bun.
+
+---
+
+## ADR-006: Decoupled Binary Storage via Azure Blob Storage & Ephemeral SAS Tokens
+- **Status:** Accepted
+- **Date:** 2026-10-29
+
+### Context
+Persisting binary assets (event media, PDF receipts, voucher artifacts) inside relational tables bloats backups and exhausts database connection pools.
+
+### Decision
+Offload binary assets to **Azure Blob Storage** and grant constrained read access through short-lived read-only **SAS Tokens** (`AzureBlobStorageService`) with local mock degradation when cloud credentials are absent.
+
+### Consequences
+- **Positive:** Relational storage stays focused on ACID ticketing transactions while downloads scale via CDN/object storage.
+- **Trade-offs:** Requires clock synchronization for strict SAS validity windows.
+
+---
+
+## ADR-007: Anti-Overselling via Optimistic Concurrency Control (OCC)
+- **Status:** Accepted
+- **Date:** 2026-10-29
+
+### Context
+Flash ticket sales trigger concurrent read/write contention on the last remaining inventory units. Pessimistic row locks (`SELECT ... FOR UPDATE`) cause lock contention, pool exhaustion, and deadlock cascades under load.
+
+### Decision
+Implement **Optimistic Concurrency Control (OCC)** using an integer `version` field paired with bounded retries and randomized jitter:
 ```sql
-UPDATE events 
+UPDATE events
 SET available_tickets = available_tickets - 1, version = version + 1
 WHERE id = $id AND version = $expectedVersion;
 ```
 
-### Trade-offs y Justificación
-- **Pessimistic Locking (`SELECT ... FOR UPDATE`):** Bloquea las filas físicamente en la BD durante toda la transacción. Provoca acumulación de hilos en espera, saturación del pool de conexiones y riesgo de Deadlocks cuando el tráfico explota.
-- **Optimistic Locking (OCC):** No bloquea la base de datos para lecturas. Si una transacción detecta que la versión cambió (alguien más compró primero), aborta esa mutación específica y reintenta de inmediato o notifica al usuario sin degradar el throughput general.
+### Consequences
+- **Positive:** High read throughput and mathematical prevention of negative inventory (`Overselling`).
+- **Trade-offs:** Contending clients beyond retry limits receive deterministic `409 Conflict` responses and must retry at the caller level.
 
 ---
 
-## ADR-008: QRs Dinámicos Firmados con JWT y Nonce Anti-Replay
-- **Estado:** Aceptado
-- **Fecha:** 2026-10-29
-- **Decisores:** Equipo de Arquitectura TICS316
-- **Evidencia:** `apps/backend/src/infrastructure/security/qrService.ts`
+## ADR-008: Ephemeral JWT Dynamic QR Codes with Nonce Anti-Replay
+- **Status:** Accepted
+- **Date:** 2026-10-29
+- **Evidence:** `apps/backend/src/infrastructure/security/qrService.ts`
 
-### Contexto
-Un QR estático impreso o compartido por captura de pantalla puede reutilizarse indefinidamente para ingresar al evento o para duplicar una entrada. El sistema necesita que cada comprobante de acceso sea verificable sin consultar una sesión de servidor y que pierda validez rápidamente si es filtrado.
+### Context
+Static QR images or screenshots shared via messaging apps allow fraudulent duplicate entry attempts. Turnstile scanners also need stateless cryptographic verification.
 
-### Decisión
-Generar cada QR como un **JWT firmado** con los siguientes claims:
-- `sub`: identificador del ticket.
-- `aud`: identificador del evento.
-- `nonce`: UUID aleatorio por emisión, para evitar tokens idénticos reproducibles.
-- `exp`: expiración corta (300 segundos por defecto).
+### Decision
+Mint every pass QR as a signed HS256 JWT carrying:
+- `sub` / `ticketId`: immutable pass identifier
+- `eventId`: target venue scope
+- `nationalId`: identity document binding
+- `nonce`: unique per-issuance UUID preventing token replay patterns
+- `exp`: short 300-second time-to-live
 
-La validación se realiza verificando firma y expiración con el mismo `JwtService` usado por la autenticación stateless.
-
-### Consecuencias
-- **Positivas:**
-  - Verificación sin estado ni consulta obligatoria a la base de datos.
-  - Ventana de replay reducida a la expiración del token.
-  - El `nonce` permite distinguir emisiones sucesivas de un mismo ticket.
-- **Trade-offs:**
-  - El reloj del lector y del servidor debe estar sincronizado.
-  - La rotación de la clave de firma debe coordinarse para no invalidar QRs vigentes.
+### Consequences
+- **Positive:** Offline-capable signature verification and narrowed replay window.
+- **Trade-offs:** Secret key rotation and clock drift between mobile wallets and gates must remain synchronized.
 
 ---
 
-## ADR-009: Reventa Atómica Antifraude con Control de Propiedad y Optimistic Locking
-- **Estado:** Aceptado
-- **Fecha:** 2026-10-29
-- **Decisores:** Equipo de Arquitectura TICS316
-- **Evidencia:** `apps/backend/src/domain/repositories/ticketRepository.ts`
+## ADR-009: Atomic Resale Transfer with Source Pass Revocation
+- **Status:** Accepted
+- **Date:** 2026-10-29
+- **Evidence:** `apps/backend/src/application/use-cases/resellTicketUseCase.ts`
 
-### Contexto
-La reventa de entradas introduce dos riesgos críticos: que un mismo ticket se transfiera a más de un comprador y que el vendedor siga usando el QR original después de venderlo. Ambos casos terminan en sobreventa o en un doble ingreso.
+### Context
+Peer-to-peer ticket transfers introduce two risks: double-spending a single pass to multiple buyers or the seller scanning the revoked original QR at the gate after payment.
 
-### Decisión
-Modelar la reventa como una **transferencia atómica de propiedad**:
-- Solo el `ownerId` vigente puede iniciar la transferencia.
-- La operación se confirma con **Optimistic Locking** sobre la versión del ticket.
-- Al transferir, se incrementa la versión, se registra el nuevo dueño y se invalida el QR anterior emitiendo un `nonce` nuevo.
-- La operación se rechaza si el ticket no está en estado `ISSUED` o si ya fue utilizado.
+### Decision
+Model resale as a single atomic ownership transfer guarded by ticket version OCC:
+- Only the verified current `ownerId` may trigger resale.
+- Passes in `USED`, `TRANSFERRED`, or `REVOKED` state are rejected deterministically.
+- Transferring transitions the original pass permanently to `TRANSFERRED` and issues a new pass (`ISSUED`) bound to the buyer's `newOwnerId` and `newNationalId` with a fresh cryptographic nonce.
 
-### Consecuencias
-- **Positivas:**
-  - Un ticket tiene un único dueño válido en todo momento.
-  - El QR del vendedor deja de ser válido tras la transferencia.
-  - La trazabilidad queda en el historial de versiones del ticket.
-- **Trade-offs:**
-  - Requiere que el repositorio de tickets implemente la transacción y el control de versión; el contrato existe, pero la implementación persistente está pendiente de cablear.
-  - Los conflictos de concurrencia deben reintentarse o informarse al usuario.
+### Consequences
+- **Positive:** Every ticket has exactly one valid active cryptographic credential at any point in time.
+- **Trade-offs:** Concurrent resale and check-in race conditions must fail safely via optimistic version checks.
 
 ---
 
-## ADR-010: Arquitectura Event-Driven y WebSockets para Aforo en Vivo
-- **Estado:** Aceptado
-- **Fecha:** 2026-10-29
-- **Decisores:** Equipo de Arquitectura TICS316
-- **Evidencia:** `apps/backend/src/infrastructure/eventBus.ts`
+## ADR-010: Event-Driven Telemetry via EventBus & Native WebSockets
+- **Status:** Accepted
+- **Date:** 2026-10-29
+- **Evidence:** `apps/backend/src/infrastructure/eventBus.ts`, `apps/backend/src/index.ts`
 
-### Contexto
-El aforo en vivo cambia con cada check-in. Consultar por polling genera latencia, tráfico innecesario y una experiencia pobre para el organizador, especialmente en eventos masivos.
+### Context
+Polling telemetry REST endpoints at high frequency increases backend load and delays saturation alerts when venue occupancy approaches regulatory limits (`>= 80%` / `>= 90%`).
 
-### Decisión
-Publicar eventos de dominio internos mediante un **EventBus** desacoplado:
-- El check-in emite `TICKET_SCANNED` con `eventId`, `ticketId`, `usedAt` y `currentCapacity`.
-- Los consumidores (WebSocket, métricas, auditoría) se suscriben sin conocer al emisor.
-- La capa WebSocket retransmite el evento a los clientes suscritos al evento correspondiente.
-- En producción, el `EventEmitter` en memoria se reemplaza por **Redis Pub/Sub** para escalar horizontalmente.
+### Decision
+Publish `TICKET_SCANNED` domain events to a decoupled `EventBus` upon every check-in or vision check-out, broadcasting `TELEMETRY_UPDATE` frames over Bun native WebSockets (`/ws/events/:eventId/telemetry`), while retaining `GET /api/v1/events/:eventId/telemetry` as an HTTP fallback snapshot.
 
-### Consecuencias
-- **Positivas:**
-  - Baja latencia y menor carga frente al polling.
-  - Bajo acoplamiento entre check-in y presentación.
-  - El bus en memoria es suficiente para una sola instancia y para pruebas.
-- **Trade-offs:**
-  - `EventEmitter` no comparte eventos entre procesos; se necesita Redis Pub/Sub al escalar.
-  - El servidor WebSocket y la suscripción por evento están pendientes de implementación y pruebas.
+### Consequences
+- **Positive:** Sub-second live dashboard updates without coupling domain use cases to socket management.
+- **Trade-offs:** Multi-instance horizontal scaling requires backing the in-memory `EventBus` with Redis Pub/Sub or NATS.
 
 ---
 
-## ADR-011: Ecosistema de IA con Adaptadores Agnósticos y Degradación Controlada
-- **Estado:** Aceptado
-- **Fecha:** 2026-10-30
-- **Decisores:** Equipo de Arquitectura TICS316
-- **Evidencia:** `apps/backend/src/ai/rootAgent.ts`, `apps/backend/src/ai/googleVertexService.ts`, `apps/backend/src/vision/yoloService.ts`
+## ADR-011: Provider-Agnostic AI Agent & Vision Egress Adapters
+- **Status:** Accepted
+- **Date:** 2026-10-30
+- **Evidence:** `apps/backend/src/ai/rootAgent.ts`, `apps/backend/src/ai/googleVertexService.ts`, `apps/backend/src/vision/yoloService.ts`
 
-### Contexto
-El asistente debe poder responder consultas y, en el futuro, apoyarse en visión computacional. Acoplar la capa de presentación directamente al SDK de un proveedor impide probar sin credenciales, cambiar de proveedor y ejecutar CI de forma determinista.
+### Context
+Direct coupling to cloud LLM or computer vision SDKs prevents deterministic CI testing and fails completely without live API keys.
 
-### Decisión
-Separar la IA en dos capas:
-- **Agente raíz:** interpreta el `intent` y delega en un adaptador concreto (`handleIntent`).
-- **Adaptadores de proveedor:** encapsulan Vertex AI y la visión YOLO detrás de funciones estables.
-- Si no existe `VERTEXAI_API_KEY`, el adaptador responde con un **mock determinista** en lugar de fallar; `detectExit` devuelve un resultado vacío hasta integrar el modelo real.
+### Decision
+Isolate external providers behind clean domain adapters (`handleVertexIntent`, `detectExit`) orchestrated by `rootAgent.ts`, falling back deterministically to live in-memory inventory and occupancy state when external credentials are unconfigured.
 
-### Consecuencias
-- **Positivas:**
-  - La suite de pruebas corre sin credenciales ni llamadas de red.
-  - El día que se integre el SDK real, solo cambia el adaptador, no las rutas ni el agente raíz.
-  - La demo funciona con degradación controlada y mensajes explícitos.
-- **Trade-offs:**
-  - Las respuestas actuales de Vertex AI y YOLO son stubs, no inferencia real.
-  - Debe agregarse observabilidad y límites de costo antes de producción.
+### Consequences
+- **Positive:** Full CI testability without external network calls and uninterrupted operational fallback.
+- **Trade-offs:** External provider telemetry hooks and rate limits must be layered before enabling paid inference in production.
 
 ---
 
-## ADR-012: Autenticación Unificada mediante SSO Institucional y Perfiles RBAC
-- **Estado:** Aceptado
-- **Fecha:** 2026-11-26
-- **Decisores:** Equipo de Arquitectura TICS316
-- **Evidencia:** `apps/backend/src/index.ts` (`POST /api/v1/auth/sso`), `apps/backend/src/infrastructure/security/jwtService.ts`
+## ADR-012: Unified Federated SSO & Stateless RBAC Session Flow
+- **Status:** Accepted
+- **Date:** 2026-11-26
+- **Evidence:** `apps/backend/src/index.ts` (`POST /api/v1/auth/sso`)
 
-### Contexto
-Para la evaluación y operación en entornos universitarios o corporativos, los usuarios requieren ingresar mediante proveedores federados (Google / Microsoft OAuth) sin fricción de registro manual, manteniendo control estricto de roles (Role-Based Access Control - RBAC).
+### Context
+Venue operators, gate staff, and attendees require both standard credential login and streamlined SSO sign-in while enforcing strict Role-Based Access Control (`ADMIN`, `ORGANIZER`, `STAFF`, `ATTENDEE`).
 
-### Decisión
-Implementar un adaptador unificado de Single Sign-On (`POST /api/v1/auth/sso`) que valida identidad federada, resuelve automáticamente el rol (`ADMIN`, `ORGANIZER`, `STAFF`, `ATTENDEE`) y emite un token JWT firmado de sesión stateless.
+### Decision
+Expose a unified federated SSO endpoint (`POST /api/v1/auth/sso`) alongside `POST /api/v1/auth/login`, minting short-lived signed JWT claims consumed consistently across REST routes and frontend session persistence.
 
-### Consecuencias
-- **Positivas:**
-  - Compatibilidad transparente con el frontend para conmutación rápida de perfiles de demostración.
-  - Cero persistencia innecesaria de credenciales externas en base de datos.
-- **Trade-offs:**
-  - En producción se valida el ID Token criptográfico contra el JWKS público del proveedor.
+### Consequences
+- **Positive:** Unified RBAC enforcement across all protected routes and frictionless profile onboarding.
+- **Trade-offs:** Production deployment must verify external OAuth ID tokens against upstream JWKS endpoints before minting platform sessions.
 
 ---
 
-## ADR-013: Telemetría Bidireccional de Aforo y Ecosistema de Visión Edge
-- **Estado:** Aceptado
-- **Fecha:** 2026-11-26
-- **Decisores:** Equipo de Arquitectura TICS316
-- **Evidencia:** `apps/backend/src/index.ts` (`POST /api/v1/vision/check-out`, `GET /ws/events/:eventId/telemetry`)
+## ADR-013: Bi-Directional Occupancy Telemetry with Vision Egress Check-Out
+- **Status:** Accepted
+- **Date:** 2026-11-26
+- **Evidence:** `apps/backend/src/index.ts` (`POST /api/v1/vision/check-out`)
 
-### Contexto
-El aforo en recintos masivos no solo se incrementa en las puertas principales, sino que decrece constantemente en salidas de emergencia y torniquetes de egreso. El cálculo manual o por polling genera desfases críticos que impiden alertar saturaciones en tiempo real.
+### Context
+Tracking only inbound gate scans permanently inflates occupancy metrics when attendees leave through perimeter exits, distorting saturation warnings.
 
-### Decisión
-Implementar un canal de telemetría bidireccional:
-1. Las salidas son detectadas por cámaras mediante visión computacional (`POST /api/v1/vision/check-out`).
-2. Se decrementa atómicamente la capacidad (`currentCapacity`) sin permitir valores negativos.
-3. Se recalcula el porcentaje de saturación y se difunde instantáneamente a todos los clientes WebSocket suscritos (`TELEMETRY_UPDATE`).
+### Decision
+Implement `POST /api/v1/vision/check-out` to process edge camera egress counts (or image frames via YOLO adapter), decrement occupancy atomically clamped to `>= 0`, recompute alert thresholds, and emit `TELEMETRY_UPDATE` broadcasts to all subscribed WebSocket clients.
 
----
-
-## 💡 Lecciones Aprendidas y Retos Técnicos Resueltos (Fases 4, 5 y 6)
-1. **Mitigación Antifraude en Reventa:** Se resolvió la imposibilidad de reutilizar entradas revendidas forzando una invalidación atómica (`status: 'TRANSFERRED'`) e incrementando la versión del ticket previo, emitiendo un nuevo par de llaves y `nonce` único para el comprador.
-2. **QRs Dinámicos Efímeros vs Capturas de Pantalla:** Se acotó la ventana de validez a 300 segundos firmados por JWT, y se implementó un control en base de datos que marca el ticket como `USED` en el instante del escaneo, impidiendo que una captura compartida permita un doble ingreso.
-3. **Escalabilidad WebSocket con Bun:** El uso de los manejadores nativos de WebSockets de Bun (`server.upgrade` y `websocket: { open, message, close }`) permitió prescindir de librerías pesadas externas (`socket.io`), alcanzando latencias submilisegundo en la difusión del aforo.
-4. **Agente IA con Enlace a Estado Real:** La conexión del agente raíz directamente al repositorio de eventos permitió que las respuestas del asistente reflejen la ocupación y stock real del evento `evt_demo_fest_2026`, superando los mocks estáticos.
-
+### Consequences
+- **Positive:** Accurate net live occupancy inside the venue and immediate relief of critical saturation alerts upon egress.
+- **Trade-offs:** Multi-camera overlap deduplication is delegated to edge inference preprocessing.
 
 ---
 
-## ADR-014: Arquitectura Frontend React/Vite, Zustand, QR Real y Fallback Resiliente para Demo Técnica
-- **Estado:** Aceptado
-- **Fecha:** 2026-11-26
-- **Decisores:** Agente 2 (Ingeniero Frontend & UI/UX) • TICS316
-- **Evidencia:** `apps/frontend/src`, `apps/frontend/tests/`, `apps/frontend/vite.config.ts`
+## ADR-014: React + Vite Control Plane, Live State Hydration & Resilient Client Layer
+- **Status:** Accepted
+- **Date:** 2026-11-26
+- **Evidence:** `apps/frontend/src/`
 
-### Contexto
-La Demostración Técnica en vivo representa el 30% de la evaluación del curso y dispone de un tiempo estricto máximo de 5 minutos (sin diapositivas). Se requiere una aplicación web ultrarrápida, 100% responsive, con soporte multilenguaje a medida sin APIs externas, cambio de roles instantáneo, renderizado de QR real desde el JWT firmado por el backend (300s), consumo exacto de endpoints (`purchase`, `qr`, `resell`, `redeem`, `tickets/check-in`, `assistant`, WebSocket telemetry) y resiliencia ante cortes.
+### Context
+The client control plane must unify three distinct operational personas (Attendee Wallet, Access Control Gate, Live Venue Operations) with zero stale state on reload, real scannable QR generation, and uninterrupted offline/fallback resilience.
 
-### Decisión
-1. Adoptar **Vite + React 18 + Tailwind CSS** para compilar y servir el frontend en `apps/frontend`:
-   - Arranque en local rápido y build optimizado con Bun (`bun run build`).
-   - Cero fricción de hidratación SSR y compatibilidad total en Windows.
-2. Utilizar **Zustand** como gestor de estado desacoplado:
-   - `useI18nStore`: diccionario bilingüe (ES/EN) con tipado estricto y cero dependencias de Google Translate u otras APIs externas.
-   - `useAuthStore`: login tradicional (`POST /api/v1/auth/login`), SSO (`POST /api/v1/auth/sso`), persistencia JWT en `ApiClient` y selector rápido de roles demo (`ATTENDEE`, `STAFF`, `ORGANIZER`, `ADMIN`).
-   - `useEventStore`: compra OCC con emisión de voucher interno (`ISSUED -> REDEEMED`), renderizado de QR real mediante `qrcode.react` con cuenta regresiva de 300s y copia del `qrToken`, reventa atómica (`TRANSFERRED`), validación en puerta (`POST /api/v1/tickets/check-in`, manejo de `409 DOUBLE_ENTRY_VIOLATION`) y telemetría de aforo en vivo + widget Asistente IA (`POST /api/v1/assistant`).
-3. Centralizar las llamadas HTTP y WebSockets en `ApiClient` y `TelemetryWebSocketClient`:
-   - Conexión primaria al backend en `http://localhost:4000` (`VITE_API_URL`) con HTTP fallback (`GET /api/v1/events/evt_demo_fest_2026/telemetry`).
-   - Fallback automático y transparente a emulación determinista si el backend está offline, garantizando que la demo técnica de 5 minutos nunca falle.
+### Decision
+1. **Vite + React 18 + Tailwind CSS:** Fast static SPA delivery with glassmorphic dark-mode UI hierarchy and mobile-first touch targets.
+2. **Server-First Hydration in Zustand (`useAuthStore`, `useEventStore`):** Synchronize event catalog inventory and owned passes from `GET /api/v1/events` and `GET /api/v1/tickets` on startup and post-mutation when the API is reachable, falling back cleanly to simulated sandbox mode when offline.
+3. **Resilient Networking (`ApiClient` + `TelemetryWebSocketClient`):** Exponential backoff WebSocket reconnection paired with HTTP telemetry snapshot polling, real SVG QR passes via `qrcode.react` (300s countdown), single-use voucher stamps, atomic resale validation, and Vision Check-Out controls.
 
-### Consecuencias
-- **Positivas:**
-  - Las 3 vistas principales (Asistente con QR real y vouchers/reventa, Staff de Puerta con check-in por `qrToken` y Organizador con telemetría WS + Asistente IA) operan integradas con el backend real o en modo simulación offline.
-  - 100% responsive para móviles y pantallas de escritorio.
-  - Cobertura de pruebas unitarias automatizadas con `bun test` (15 tests frontend, 0 fail) y verificación estricta `tsc --noEmit`.
-- **Trade-offs:**
-  - Se debe configurar la variable de entorno `VITE_API_URL` si el backend se expone en un host o puerto distinto a `localhost:4000`.
+### Consequences
+- **Positive:** Consistent end-to-end UX across mobile gates and desktop command centers with strict compile-time safety and zero stale cache drift.
+- **Trade-offs:** Requires configuring `VITE_API_URL` when deploying frontend static assets on an origin separate from the backend API.

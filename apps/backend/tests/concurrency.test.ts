@@ -9,7 +9,7 @@ describe('Fase 3: Core Transaccional y Control de Concurrencia (Race Conditions)
   const testEvent = {
     id: 'evt_concurrency_01',
     organizerId: 'org_001',
-    title: 'Concierto Masivo TICS316',
+    title: 'Arena Live World Tour 2026',
     totalCapacity: 50,
     currentCapacity: 0,
     availableTickets: 5, // Inventario limitado para forzar colisiones

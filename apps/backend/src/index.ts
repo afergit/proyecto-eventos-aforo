@@ -20,12 +20,12 @@ export const app = new Hono();
 const passwordHasher = new BunPasswordHasher();
 const storageService = new AzureBlobStorageService();
 
-// Preconfigured Institutional Demo Accounts
+// Preconfigured Corporate Platform Accounts
 const DEMO_USERS: Record<string, { id: string; name: string; role: 'ADMIN' | 'ORGANIZER' | 'ATTENDEE' | 'STAFF' }> = {
-  'admin@eventos.com': { id: 'usr_admin_001', name: 'Administrador Demo', role: 'ADMIN' },
-  'staff@eventos.com': { id: 'usr_staff_001', name: 'Staff Control Puerta', role: 'STAFF' },
-  'organizer@eventos.com': { id: 'usr_org_001', name: 'Organizador Festival', role: 'ORGANIZER' },
-  'user@eventos.com': { id: 'usr_attendee_001', name: 'Asistente General', role: 'ATTENDEE' }
+  'admin@eventpulse.io': { id: 'usr_admin_001', name: 'Platform Admin', role: 'ADMIN' },
+  'staff@eventpulse.io': { id: 'usr_staff_001', name: 'Marcus Vance (Gate Lead)', role: 'STAFF' },
+  'organizer@eventpulse.io': { id: 'usr_org_001', name: 'Elena Rostova (Venue Ops)', role: 'ORGANIZER' },
+  'alex.rivera@eventpulse.io': { id: 'usr_attendee_001', name: 'Alex Rivera', role: 'ATTENDEE' }
 };
 
 // Domain Use Cases
@@ -94,7 +94,7 @@ app.route('/api/v1', aiRouter);
 // Root informational endpoint providing service status and versioning
 app.get('/', (c) => {
   return c.json({
-    name: 'API Sistema de Entradas y Aforo - TICS316',
+    name: 'EventPulse Ticketing & Live Telemetry API',
     version: '1.0.0',
     status: 'online',
     documentation: '/api/v1',
@@ -106,14 +106,14 @@ app.get('/', (c) => {
 app.get('/health', (c) => {
   return c.json({
     status: 'ok',
-    service: 'eventos-aforo-backend',
+    service: 'eventpulse-backend',
     runtime: 'Bun',
     framework: 'Hono',
     timestamp: new Date().toISOString()
   });
 });
 
-// --- Authentication routes (Phase 2 & Demo Roles) ---
+// --- Authentication routes ---
 app.post('/api/v1/auth/login', async (c) => {
   const body = await c.req.json().catch(() => ({}));
   const { email, password } = body;
@@ -126,7 +126,7 @@ app.post('/api/v1/auth/login', async (c) => {
   const demoAccount = DEMO_USERS[normalizedEmail];
   const isMatch = demoAccount
     ? (password === 'Admin123*' || password === 'SuperSecret2026!')
-    : (normalizedEmail === 'admin@eventos.com' && (password === 'SuperSecret2026!' || password === 'Admin123*'));
+    : (normalizedEmail === 'admin@eventpulse.io' && (password === 'SuperSecret2026!' || password === 'Admin123*'));
 
   if (!isMatch || !demoAccount) {
     Logger.warn('Intento de inicio de sesión fallido', { email });

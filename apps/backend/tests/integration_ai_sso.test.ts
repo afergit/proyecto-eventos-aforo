@@ -3,16 +3,16 @@ import { app } from '../src/index';
 import { globalEventRepository } from '../src/infrastructure/database/repositories';
 import { onEvent } from '../src/infrastructure/eventBus';
 
-describe('Integration Suite: SSO, Demo Auth, Event Persistence, AI & Vision Egress', () => {
+describe('Integration Suite: SSO, Corporate Auth, Event Persistence, AI & Vision Egress', () => {
 
-  describe('1. Demo Authentication & Institutional SSO Provider Flow', () => {
-    it('Should login with preconfigured demo credentials admin@eventos.com / Admin123*', async () => {
+  describe('1. Corporate Authentication & Federated SSO Provider Flow', () => {
+    it('Should login with preconfigured corporate credentials admin@eventpulse.io / Admin123*', async () => {
       // Arrange
       const req = new Request('http://localhost/api/v1/auth/login', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          email: 'admin@eventos.com',
+          email: 'admin@eventpulse.io',
           password: 'Admin123*'
         })
       });
@@ -26,15 +26,15 @@ describe('Integration Suite: SSO, Demo Auth, Event Persistence, AI & Vision Egre
       expect(body.success).toBe(true);
       expect(body.data.token).toBeDefined();
       expect(body.data.user.role).toBe('ADMIN');
-      expect(body.data.user.email).toBe('admin@eventos.com');
+      expect(body.data.user.email).toBe('admin@eventpulse.io');
     });
 
-    it('Should successfully authenticate via Institutional SSO (Google/Microsoft)', async () => {
+    it('Should successfully authenticate via Federated SSO (Google/Microsoft)', async () => {
       // Arrange
       const ssoPayload = {
         provider: 'google',
-        email: 'profesor.cenzano@usil.pe',
-        name: 'Nicolas Cenzano',
+        email: 'organizer@eventpulse.io',
+        name: 'Elena Rostova',
         role: 'ORGANIZER'
       };
 
@@ -54,7 +54,7 @@ describe('Integration Suite: SSO, Demo Auth, Event Persistence, AI & Vision Egre
       expect(body.data.token).toBeDefined();
       expect(body.data.user.provider).toBe('google');
       expect(body.data.user.role).toBe('ORGANIZER');
-      expect(body.data.user.name).toBe('Nicolas Cenzano');
+      expect(body.data.user.name).toBe('Elena Rostova');
     });
   });
 
@@ -86,8 +86,8 @@ describe('Integration Suite: SSO, Demo Auth, Event Persistence, AI & Vision Egre
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           provider: 'microsoft',
-          email: 'attendee.test@usil.pe',
-          name: 'Attendee Demo'
+          email: 'alex.rivera@eventpulse.io',
+          name: 'Alex Rivera'
         })
       }));
       const ssoData = await ssoRes.json();

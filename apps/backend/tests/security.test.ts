@@ -47,7 +47,7 @@ describe('Fase 2: Suite de Pruebas de Seguridad e Identidad (AAA Pattern)', () =
       // Arrange
       const payload = {
         sub: 'usr_unit_test_99',
-        email: 'tester@eventos.com',
+        email: 'tester@eventpulse.io',
         role: 'ATTENDEE' as const
       };
 
@@ -89,7 +89,7 @@ describe('Fase 2: Suite de Pruebas de Seguridad e Identidad (AAA Pattern)', () =
       // Arrange
       const validToken = await JwtService.generateToken({
         sub: 'usr_valid_01',
-        email: 'valido@eventos.com',
+        email: 'valido@eventpulse.io',
         role: 'ORGANIZER'
       });
       const req = new Request('http://localhost/api/v1/user/profile', {
@@ -105,7 +105,7 @@ describe('Fase 2: Suite de Pruebas de Seguridad e Identidad (AAA Pattern)', () =
       // Assert
       expect(res.status).toBe(200);
       expect(body.success).toBe(true);
-      expect(body.data.profile.email).toBe('valido@eventos.com');
+      expect(body.data.profile.email).toBe('valido@eventpulse.io');
     });
   });
 

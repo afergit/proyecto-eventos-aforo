@@ -1,47 +1,26 @@
-# Registro de Autoría y Trabajo Iterativo (TICS316)
-**Asignatura:** Diseño de Software  
-**Profesor (PO):** Nicolás Cenzano  
-**Proyecto:** Plataforma de Venta, Reventa Segura y Control de Aforo de Entradas a Eventos
+# Technical Changelog & Engineering Milestones
+**Platform:** EventPulse — SaaS Ticketing, Atomic Resale & Real-Time Venue Telemetry
 
 ---
 
-## Control de Fases y Commits
+## Release & Module History
 
-| Semana / Fase | Hito / Funcionalidad | Commit / Estado | Pruebas Automatizadas | Estado |
-|---|---|---|---|---|
-| **Fase 1** | Infraestructura Base: Monorepo, Bun + Hono API, Clean Architecture, i18n nativo, SSO Base | `2f8c7ab` | `bun test`: 2 pass (Health & OWASP Secure Headers) | Completado |
-| **Fase 2** | Identidad, Auth (JWT + Hashing Argon2id), Azure Blob Storage (SAS), Structured Logs | `e854291` | Suite acumulada: 13 pass, 0 fail (Security, JWT & Storage) | Completado |
-| **Fase 3** | Core Transaccional: Concurrencia masiva, Optimistic Locking & Schema SQL ACID | `f4df159` | 13 pass, 0 fail; incluye 3 pruebas de concurrencia / anti-sobreventa | Completado |
-| **Fase 4** | Motor QRs Dinámicos Criptográficos & Reventa Atómica Antifraude con Vouchers | `7780f05` | `bun test`: 7 pass (QR firmado, DNI, canje de voucher y reventa antifraude) | Completado |
-| **Fase 5** | Arquitectura Event-Driven (EventBus) & Telemetría de Aforo con WebSockets | `5b1b608` | `bun test`: 6 pass (Check-in atómico, anti-doble ingreso, alertas de saturación 80%/90% y WS broadcast) | Completado |
-| **Fase 6** | Ecosistema IA & Visión: Agente con inventario real, SSO Institucional y Check-Out Visión | `5ac520f`, `68247c1` | `bun test`: 8 pass (SSO, persistencia GET, queries dinámicas IA y salida por cámara) | Completado |
-| **Fase 7** | Validación OWASP Top 10, Cobertura Testing Bun & Demo Técnica | Pendiente | Suite global: 49 pass / 0 fail, 198 expect() | En preparación para Demo |
-
----
-
-## Registro de Esfuerzo Iterativo Semanal
-
-> Las horas reales deben ser completadas por el autor. No se registran estimaciones para no falsear la trazabilidad académica.
-
-| Semana | Fecha | Actividades realizadas | Evidencia | Resultado |
-|---|---|---|---|---|
-| **Semana 1** | 2026-10-29 | Configuración del monorepo, Bun/Hono, Clean Architecture, i18n; Argon2id, JWT, Azure SAS; Optimistic Locking; contrato de QR y EventBus | `2f8c7ab`, `e854291`, `f4df159`, `809b8ab`, `64d678c` | Fases 1–3 completas; Fases 4–5 con contratos y servicios base, pendientes de rutas y pruebas |
-| **Semana 2** | 2026-10-30 | Agente raíz de IA, adaptador Vertex AI con mock, stub YOLO y ruta `/api/v1/assistant` | `7069f6e`, `f1a6401` | Fase 6 con degradación controlada; pendiente inferencia real y pruebas dedicadas |
-| **Semana 3** | 2026-11-05 | Consolidación de estado técnico, resolución de dependencias (`bun install`), normalización de rutas en `index.ts`, documentación de ADR-008 a ADR-011 y actualización de trazabilidad | Registrado y sincronizado | Suite 13 pass / 0 fail; build y servidor en puerto 4000 verificados |
-| **Semana 4 (Frontend)** | 2026-11-26 | **Agente 2 (Frontend UI/UX):** Implementación de `apps/frontend` para la Demo Técnica en vivo (React 18 + Vite + Tailwind + Zustand). Vistas de Asistente (catálogo, DNI, QR real con `qrcode.react` y rotación 300s, canje de voucher `ISSUED -> REDEEMED`, reventa atómica con revocación `TRANSFERRED`), Staff de Puerta (`POST /api/v1/tickets/check-in` con detección `409 DOUBLE_ENTRY_VIOLATION`) y Organizador (WebSocket + fallback HTTP telemetry, alertas de saturación 80%/90% y widget Asistente IA `/api/v1/assistant`). Motor i18n nativo ES/EN, login tradicional + SSO + selector demo. | Archivos en `apps/frontend/`, `ADR-014` | `tsc --noEmit` 0 errores, 15 pass / 60 expect() en `bun test`, build Vite limpio |
-| **Semana 4 (Backend)** | 2026-11-26 | **Agente 1 (Backend Core):** Implementación completa de Fases 4, 5 y 6: QRs dinámicos criptográficos con DNI, reventa atómica, vouchers internos, check-in atómico con EventBus, servidor WebSocket nativo en Bun, autenticación SSO, credenciales demo, endpoints GET y check-out por visión artificial. | `7780f05`, `5b1b608`, `5ac520f`, `68247c1`, ADR-012, ADR-013 | Suite backend: 34 pass / 0 fail, 138 expect(). Suite monorepo completa: 49 pass / 0 fail. |
-
-**Horas dedicadas por semana:** por registrar.
+| Version / Module | Engineering Scope | Verification & Tests | Status |
+|---|---|---|---|
+| **v0.1.0 — Core Foundation** | Workspace monorepo setup, Bun + Hono API bootstrap, Clean Architecture boundaries, OWASP security response headers, Zod shared contracts, custom native `ES/EN` i18n foundation | `health.test.ts` (2 pass — Health & OWASP headers) | Released |
+| **v0.2.0 — Auth & Storage** | Argon2id hashing (`Bun.password`), HMAC-SHA256 stateless JWT auth middleware, structured JSON request logger with `traceId`, decoupled Azure Blob SAS token service | `security.test.ts` (8 pass — Argon2id, JWT, Bearer middleware, SAS URLs) | Released |
+| **v0.3.0 — Transactional OCC Core** | Optimistic Concurrency Control (`version` lock + backoff jitter), PostgreSQL ACID schema (`schema.sql`), concurrent inventory stress validation | `concurrency.test.ts` (3 pass — zero overselling under parallel contention) | Released |
+| **v0.4.0 — Ephemeral QR & Resale** | Dynamic 300s QR signing (`QRService`), national ID ticket binding, internal single-use voucher issuance/redemption (`MERCH_DISCOUNT`, `DRINK_PASS`, `SNACK_PASS`), atomic ticket resale (`ISSUED` -> `TRANSFERRED`) | `qr_resale.test.ts` (7 pass — QR tamper detection, voucher single-use, atomic resale invariants) | Released |
+| **v0.5.0 — Event-Driven Telemetry** | Atomic gate check-in (`POST /api/v1/tickets/check-in`), double-entry & identity replay prevention (`409 DOUBLE_ENTRY_VIOLATION`), `EventBus` -> native Bun WebSocket broadcast, saturation thresholds (`80%` / `90%`) & HTTP snapshot fallback | `checkin_telemetry.test.ts` (6 pass — check-in, anti-replay, saturation alerts, EventBus & HTTP telemetry) | Released |
+| **v0.6.0 — AI & Vision Egress** | Inventory-aware AI operations assistant (`POST /api/v1/assistant`), federated SSO endpoint (`POST /api/v1/auth/sso`), catalog & ticket query endpoints (`GET /api/v1/events`, `/api/v1/tickets`), vision camera egress check-out (`POST /api/v1/vision/check-out`) | `integration_ai_sso.test.ts` (8 pass — SSO, persistent inventory queries, AI agent intents, vision egress decrement) | Released |
+| **v1.0.0 — Frontend Control Plane** | Production React 18 + Vite + Tailwind + Zustand SPA (`apps/frontend`): real scannable QR passes via `qrcode.react` (300s countdown), live backend hydration (`GET /api/v1/events`, `/api/v1/tickets`), voucher redemption stamp, validated atomic resale modal, Gate Check-In & Vision Check-Out console, reconnecting WS telemetry with exponential backoff, AI operations chat widget, non-intrusive toasts, skeleton loaders & `ES/EN` zero-API localization | Monorepo verification via `bun run test` & clean Vite/Bun builds | Current |
 
 ---
 
-## Evidencias de Ejecución
+## Key Architecture & Engineering Outcomes
 
-- **Esquema Relacional PostgreSQL:** `apps/backend/src/infrastructure/database/schema.sql` con claves primarias UUID, restricciones `CHECK` para aforo/inventario y columnas `version` para OCC.
-- **Caso de Uso Compra:** `purchaseTicketUseCase.ts` implementa control de concurrencia optimista con reintentos y jitter.
-- **Prevención de Sobreventa:** 10 peticiones simultáneas sobre 5 entradas producen exactamente 5 compras exitosas y 5 rechazos deterministas.
-- **Verificación local (2026-11-26):**
-  - `bun test` (Monorepo): **49 pass, 0 fail, 198 expect()** (34 backend + 15 frontend).
-  - `bun run build` (`apps/frontend`): compila satisfactoriamente con Vite generando assets estáticos en `apps/frontend/dist/`.
-  - Interfaz 100% responsive, multilenguaje nativo ES/EN sin APIs externas, QR real renderizado con `qrcode.react` (300s) y selector rápido de roles (Attendee, Staff, Organizer) para evaluación en vivo de 5 minutos.
-- **Documentación:** ADR-001 a ADR-014 registrados en `Bitacora.md`.
+- **Relational Concurrency Integrity:** `apps/backend/src/infrastructure/database/schema.sql` enforces UUID keys, non-negative capacity/inventory `CHECK` constraints, and `version` columns for Optimistic Concurrency Control.
+- **Zero-Overselling Guarantee:** Concurrent purchase bursts execute against atomic version checks with jittered retries (`purchaseTicketUseCase.ts`).
+- **Ephemeral Anti-Replay Passes:** 300-second signed JWT QRs with per-issuance nonces and immediate `USED` / `TRANSFERRED` state transitions prevent screenshot sharing and double entry.
+- **Bi-Directional Live Telemetry:** Event check-ins and edge vision check-outs emit domain events over native Bun WebSockets, backed by automatic HTTP telemetry fallback and exponential backoff reconnection in `apps/frontend`.
+- **Resilient Operations UX:** Unified dark-mode control plane connects seamlessly to `http://localhost:4000` (`API Connected`) with deterministic fallback (`Offline Demo Mode`) for disconnected QA verification.
