@@ -19,6 +19,10 @@ export class InMemoryEventRepository implements EventRepository {
     return event ? { ...event } : null;
   }
 
+  async findAll(): Promise<EventEntity[]> {
+    return Array.from(this.events.values()).map(e => ({ ...e }));
+  }
+
   async save(event: EventEntity): Promise<void> {
     this.events.set(event.id, { ...event });
   }

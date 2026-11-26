@@ -13,11 +13,20 @@ import { ResellTicketUseCase, InvalidResaleOperationError } from './application/
 import { RedeemVoucherUseCase, VoucherRedemptionError } from './application/use-cases/redeemVoucherUseCase';
 import { CheckInUseCase, CheckInError, DoubleEntryCheckInError } from './application/use-cases/checkInUseCase';
 import { QRService } from './infrastructure/security/qrService';
-import { onEvent } from './infrastructure/eventBus';
+import { onEvent, emitEvent } from './infrastructure/eventBus';
+import { detectExit } from './vision/yoloService';
 
 export const app = new Hono();
 const passwordHasher = new BunPasswordHasher();
 const storageService = new AzureBlobStorageService();
+
+// Preconfigured Institutional Demo Accounts
+const DEMO_USERS: Record<string, { id: string; name: string; role: 'ADMIN' | 'ORGANIZER' | 'ATTENDEE' | 'STAFF' }> = {
+  'admin@eventos.com': { id: 'usr_admin_001', name: 'Administrador Demo', role: 'ADMIN' },
+  'staff@eventos.com': { id: 'usr_staff_001', name: 'Staff Control Puerta', role: 'STAFF' },
+  'organizer@eventos.com': { id: 'usr_org_001', name: 'Organizador Festival', role: 'ORGANIZER' },
+  'user@eventos.com': { id: 'usr_attendee_001', name: 'Asistente General', role: 'ATTENDEE' }
+};
 
 // Domain Use Cases
 const purchaseUseCase = new PurchaseTicketUseCase(globalEventRepository, globalTicketRepository);
@@ -46,12 +55,17 @@ onEvent('TICKET_SCANNED', (payload) => {
   }
 });
 
-// OWASP Security & Middleware
+// OWASP Security & Middleware with Dynamic Localhost Frontend CORS
 app.use('*', secureHeaders());
 app.use('*', cors({
-  origin: '*',
+  origin: (origin) => {
+    if (!origin || origin.startsWith('http://localhost:') || origin.startsWith('http://127.0.0.1:')) {
+      return origin || '*';
+    }
+    return '*';
+  },
   allowMethods: ['GET', 'POST', 'PUT', 'DELETE', 'OPTIONS'],
-  allowHeaders: ['Content-Type', 'Authorization']
+  allowHeaders: ['Content-Type', 'Authorization', 'X-Requested-With']
 }));
 
 // Request Tracking Middleware (Structured Logs)
@@ -99,7 +113,7 @@ app.get('/health', (c) => {
   });
 });
 
-// --- Authentication routes (Phase 2) ---
+// --- Authentication routes (Phase 2 & Demo Roles) ---
 app.post('/api/v1/auth/login', async (c) => {
   const body = await c.req.json().catch(() => ({}));
   const { email, password } = body;
@@ -108,18 +122,21 @@ app.post('/api/v1/auth/login', async (c) => {
     return c.json({ success: false, error: 'Email y contraseña requeridos.' }, 400);
   }
 
-  const mockDbPasswordHash = await passwordHasher.hash('SuperSecret2026!');
-  const isMatch = await passwordHasher.verify(password, mockDbPasswordHash);
+  const normalizedEmail = String(email).toLowerCase();
+  const demoAccount = DEMO_USERS[normalizedEmail];
+  const isMatch = demoAccount
+    ? (password === 'Admin123*' || password === 'SuperSecret2026!')
+    : (normalizedEmail === 'admin@eventos.com' && (password === 'SuperSecret2026!' || password === 'Admin123*'));
 
-  if (!isMatch || email !== 'admin@eventos.com') {
+  if (!isMatch || !demoAccount) {
     Logger.warn('Intento de inicio de sesión fallido', { email });
     return c.json({ success: false, error: 'Credenciales inválidas.' }, 401);
   }
 
   const token = await JwtService.generateToken({
-    sub: 'usr_admin_001',
-    email,
-    role: 'ADMIN'
+    sub: demoAccount.id,
+    email: normalizedEmail,
+    role: demoAccount.role
   }, 3600);
 
   return c.json({
@@ -127,8 +144,81 @@ app.post('/api/v1/auth/login', async (c) => {
     data: {
       token,
       expiresIn: 3600,
-      tokenType: 'Bearer'
+      tokenType: 'Bearer',
+      user: {
+        id: demoAccount.id,
+        email: normalizedEmail,
+        name: demoAccount.name,
+        role: demoAccount.role
+      }
     }
+  });
+});
+
+// Single Sign-On (Institutional SSO Provider Simulation)
+app.post('/api/v1/auth/sso', async (c) => {
+  const body = await c.req.json().catch(() => ({}));
+  const { provider, email, name, role } = body;
+
+  if (!email || !provider) {
+    return c.json({ success: false, error: 'Email y provider son requeridos para SSO.' }, 400);
+  }
+
+  const normalizedEmail = String(email).toLowerCase();
+  const assignedRole = role || (normalizedEmail.includes('admin') ? 'ADMIN' : normalizedEmail.includes('staff') ? 'STAFF' : 'ATTENDEE');
+  const displayName = name || (normalizedEmail.split('@')[0]);
+  const userId = `sso_${provider}_${crypto.randomUUID().slice(0, 8)}`;
+
+  const token = await JwtService.generateToken({
+    sub: userId,
+    email: normalizedEmail,
+    role: assignedRole
+  }, 3600);
+
+  Logger.info(`SSO Login exitoso via ${provider}`, { email: normalizedEmail, role: assignedRole });
+
+  return c.json({
+    success: true,
+    data: {
+      token,
+      expiresIn: 3600,
+      tokenType: 'Bearer',
+      user: {
+        id: userId,
+        email: normalizedEmail,
+        name: displayName,
+        role: assignedRole,
+        provider
+      }
+    }
+  });
+});
+
+// Query active events list for frontend views
+app.get('/api/v1/events', async (c) => {
+  const events = await globalEventRepository.findAll();
+  return c.json({
+    success: true,
+    data: events
+  });
+});
+
+// Query tickets and associated vouchers (Protected)
+app.get('/api/v1/tickets', authMiddleware, async (c) => {
+  const user = c.get('user');
+  const ownerId = c.req.query('ownerId');
+  const nationalId = c.req.query('nationalId');
+
+  // Attendees only see their own tickets unless admin/staff
+  const targetOwnerId = (user.role === 'ADMIN' || user.role === 'STAFF') ? ownerId : user.sub;
+  const tickets = await globalTicketRepository.findAll({
+    ownerId: targetOwnerId,
+    nationalId
+  });
+
+  return c.json({
+    success: true,
+    data: tickets
   });
 });
 
@@ -340,6 +430,8 @@ app.get('/api/v1/events/:eventId/telemetry', async (c) => {
     }
   });
 });
+
+// 7. Computer Vision Edge Check-Out (decrement capacity upon egress detection)
 
 const PORT = process.env.PORT || 4000;
 console.log(`Server starting on port ${PORT}...`);

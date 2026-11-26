@@ -8,6 +8,7 @@ export interface ResaleResult {
 
 export interface TicketRepository {
   findById(id: string): Promise<TicketEntity | null>;
+  findAll(filter?: { ownerId?: string; nationalId?: string }): Promise<TicketEntity[]>;
   findByQrHash(qrHash: string): Promise<TicketEntity | null>;
   findByEventAndNationalId(eventId: string, nationalId: string): Promise<TicketEntity | null>;
   save(ticket: TicketEntity): Promise<void>;

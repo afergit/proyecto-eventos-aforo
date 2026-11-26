@@ -19,6 +19,17 @@ export class InMemoryTicketRepository implements TicketRepository {
     return ticket ? { ...ticket } : null;
   }
 
+  async findAll(filter?: { ownerId?: string; nationalId?: string }): Promise<TicketEntity[]> {
+    let list = Array.from(this.tickets.values()).map(t => ({ ...t }));
+    if (filter?.ownerId) {
+      list = list.filter(t => t.ownerId === filter.ownerId);
+    }
+    if (filter?.nationalId) {
+      list = list.filter(t => t.nationalId === filter.nationalId);
+    }
+    return list;
+  }
+
   async findByQrHash(qrHash: string): Promise<TicketEntity | null> {
     const ticket = Array.from(this.tickets.values()).find(t => t.qrHash === qrHash);
     return ticket ? { ...ticket } : null;

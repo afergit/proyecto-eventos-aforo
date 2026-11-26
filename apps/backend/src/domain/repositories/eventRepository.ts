@@ -45,6 +45,7 @@ export interface PurchaseTransactionResult {
 
 export interface EventRepository {
   findById(id: string): Promise<EventEntity | null>;
+  findAll(): Promise<EventEntity[]>;
   save(event: EventEntity): Promise<void>;
   createTicket(ticket: TicketEntity): Promise<void>;
   updateEventOptimistic(event: EventEntity, expectedVersion: number): Promise<boolean>;
