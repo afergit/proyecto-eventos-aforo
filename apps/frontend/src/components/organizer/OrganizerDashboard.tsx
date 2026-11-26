@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useState, useCallback } from 'react';
 import {
   Users,
   AlertTriangle,
@@ -10,16 +10,26 @@ import {
   UserPlus,
   UserMinus,
   CheckCircle2,
+  Send,
+  Bot,
 } from 'lucide-react';
 import { useI18nStore } from '../../lib/i18n/useI18n';
 import { useEventStore } from '../../stores/eventStore';
-import { telemetryWs } from '../../lib/api/client';
+import { telemetryWs, ApiClient } from '../../lib/api/client';
+
+interface AssistantMessage {
+  id: string;
+  role: 'user' | 'assistant';
+  content: string;
+  timestamp: string;
+}
 
 export const OrganizerDashboard: React.FC = () => {
   const { t } = useI18nStore();
   const {
     currentCapacity,
     totalCapacity,
+    syncTelemetryFromBackend,
     simulateBurstEntry,
     simulateExit,
     resetCapacity,
@@ -32,33 +42,58 @@ export const OrganizerDashboard: React.FC = () => {
     {
       id: 'e-1',
       time: '19:44:18',
-      text: 'Entrada registrada en Torniquete #1 (+1 asistente)',
+      text: 'Turnstile #1 check-in (+1)',
       type: 'in',
     },
     {
       id: 'e-2',
       time: '19:43:02',
-      text: 'Entrada VIP validada en Torniquete #2 (+1 asistente)',
+      text: 'VIP Turnstile #2 validated (+1)',
       type: 'in',
-    },
-    {
-      id: 'e-3',
-      time: '19:40:11',
-      text: 'Salida de asistentes por Puerta Emergencia Sur (-2 personas)',
-      type: 'out',
     },
   ]);
 
-  // Subscribe to telemetry WebSocket feed
+  // AI Assistant state
+  const [isAssistantOpen, setIsAssistantOpen] = useState<boolean>(true);
+  const [assistantInput, setAssistantInput] = useState<string>('');
+  const [assistantMessages, setAssistantMessages] = useState<AssistantMessage[]>([
+    {
+      id: 'welcome',
+      role: 'assistant',
+      content: t.organizer.assistantWelcome,
+      timestamp: new Date().toLocaleTimeString(),
+    },
+  ]);
+  const [isAssistantLoading, setIsAssistantLoading] = useState<boolean>(false);
+
+  // Sync live telemetry via HTTP fallback on mount + subscribe to WebSocket stream
   useEffect(() => {
+    telemetryWs.reconnectIfDisconnected();
+    setWsLive(telemetryWs.getIsLive());
+    void syncTelemetryFromBackend();
+
+    const httpFallbackTimer = setInterval(() => {
+      const liveWs = telemetryWs.getIsLive();
+      setWsLive(liveWs);
+      if (!liveWs) {
+        void syncTelemetryFromBackend();
+      }
+    }, 5000);
+
     const unsubscribe = telemetryWs.subscribe((data) => {
       setWsLive(telemetryWs.getIsLive());
+      if (data.isLiveWs && typeof data.currentCapacity === 'number') {
+        useEventStore.setState((s) => ({
+          currentCapacity: data.currentCapacity,
+          totalCapacity: data.totalCapacity || s.totalCapacity,
+        }));
+      }
       if (data.lastScan) {
         setTelemetryEvents((prev) => [
           {
             id: `evt-${Date.now()}-${Math.random()}`,
             time: data.lastScan?.timestamp || new Date().toLocaleTimeString(),
-            text: `${data.lastScan?.status === 'VALID' ? 'Acceso Válido' : 'Rechazo'}: ${data.lastScan?.attendeeName} (${data.lastScan?.tier}) en ${data.lastScan?.gate}`,
+            text: `${data.lastScan?.status === 'VALID' ? 'VALID' : 'BLOCKED'}: ${data.lastScan?.attendeeName} (${data.lastScan?.tier}) @ ${data.lastScan?.gate}`,
             type: data.lastScan?.status === 'VALID' ? 'in' : 'alert',
           },
           ...prev.slice(0, 15),
@@ -66,13 +101,16 @@ export const OrganizerDashboard: React.FC = () => {
       }
     });
 
-    return () => unsubscribe();
-  }, []);
+    return () => {
+      clearInterval(httpFallbackTimer);
+      unsubscribe();
+    };
+  }, [syncTelemetryFromBackend]);
 
-  const occupancyPercent = Math.round((currentCapacity / totalCapacity) * 100);
+  const occupancyPercent = totalCapacity > 0 ? Math.round((currentCapacity / totalCapacity) * 100) : 0;
   const availableSpots = Math.max(0, totalCapacity - currentCapacity);
 
-  // Determine saturation status
+  // Determine saturation status thresholds (NORMAL -> WARNING >= 80% -> CRITICAL >= 90%)
   let statusColor = 'text-emerald-400 bg-emerald-500/10 border-emerald-500/30';
   let statusText = t.organizer.statusNormal;
   let barGradient = 'from-emerald-500 to-teal-400';
@@ -95,7 +133,6 @@ export const OrganizerDashboard: React.FC = () => {
   }
 
   const handleSimulateThresholdAlert = () => {
-    // Jump straight to 95% capacity for instant demo presentation
     const target = Math.round(totalCapacity * 0.95);
     const delta = target - currentCapacity;
     if (delta > 0) {
@@ -103,13 +140,41 @@ export const OrganizerDashboard: React.FC = () => {
     }
   };
 
+  const handleAssistantSend = useCallback(async () => {
+    if (!assistantInput.trim() || isAssistantLoading) return;
+
+    const query = assistantInput.trim();
+    const userMsg: AssistantMessage = {
+      id: `msg-${Date.now()}`,
+      role: 'user',
+      content: query,
+      timestamp: new Date().toLocaleTimeString(),
+    };
+
+    setAssistantMessages((prev) => [...prev, userMsg]);
+    setAssistantInput('');
+    setIsAssistantLoading(true);
+
+    const response = await ApiClient.askAssistant(query);
+
+    const assistantMsg: AssistantMessage = {
+      id: `msg-${Date.now()}-reply`,
+      role: 'assistant',
+      content: response.data?.reply || response.error || 'No response available.',
+      timestamp: new Date().toLocaleTimeString(),
+    };
+
+    setAssistantMessages((prev) => [...prev, assistantMsg]);
+    setIsAssistantLoading(false);
+  }, [assistantInput, isAssistantLoading]);
+
   return (
     <div className="space-y-6">
       {/* Dashboard Title & Connection Status */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-slate-800 pb-4">
         <div>
           <span className="px-2.5 py-0.5 rounded text-[10px] font-mono font-semibold bg-emerald-500/10 text-emerald-400 border border-emerald-500/30">
-            TELEMETRÍA EN TIEMPO REAL • ORGANIZADOR
+            {t.organizer.badge}
           </span>
           <h2 className="text-xl font-bold text-white mt-1">
             {t.organizer.title}
@@ -128,7 +193,7 @@ export const OrganizerDashboard: React.FC = () => {
         </div>
       </div>
 
-      {/* Saturation Alert Banner (Appears when >= 90%) */}
+      {/* Saturation Alert Banner (>= 90%) */}
       {isAlertActive && (
         <div className="p-4 rounded-2xl bg-rose-950/40 border border-rose-500/60 shadow-xl shadow-rose-950/50 text-rose-300 text-xs flex items-center justify-between gap-3 animate-in zoom-in-95">
           <div className="flex items-center gap-3">
@@ -140,22 +205,21 @@ export const OrganizerDashboard: React.FC = () => {
                 {t.organizer.alertBanner}
               </p>
               <p className="text-[11px] text-rose-400 mt-0.5">
-                Capacidad actual: {occupancyPercent}% ({currentCapacity} / {totalCapacity} personas). Cerrando compuertas perimetrales preventivas.
+                {t.organizer.capacityDetail}: {occupancyPercent}% ({currentCapacity} / {totalCapacity})
               </p>
             </div>
           </div>
           <button
-            onClick={() => simulateExit(100)}
+            onClick={() => simulateExit(Math.max(5, Math.round(totalCapacity * 0.1)))}
             className="hidden sm:inline-flex px-3 py-1.5 rounded-lg bg-rose-600 hover:bg-rose-500 text-white font-semibold text-xs transition-colors shrink-0"
           >
-            Evacuar / Salida Rápida
+            {t.organizer.emergencyExit}
           </button>
         </div>
       )}
 
       {/* 4 Metric KPI Cards */}
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-        {/* Metric 1: Current Capacity */}
         <div className="bg-slate-900 border border-slate-800 rounded-2xl p-5 shadow-xl">
           <div className="flex items-center justify-between text-slate-400 text-xs mb-2">
             <span>{t.organizer.currentOccupancy}</span>
@@ -166,11 +230,10 @@ export const OrganizerDashboard: React.FC = () => {
           </p>
           <div className="mt-2 flex items-center gap-1.5 text-[11px] text-emerald-400">
             <TrendingUp className="w-3.5 h-3.5" />
-            <span>Telemetría continua</span>
+            <span>{t.organizer.continuousTelemetry}</span>
           </div>
         </div>
 
-        {/* Metric 2: Max Allowed Capacity */}
         <div className="bg-slate-900 border border-slate-800 rounded-2xl p-5 shadow-xl">
           <div className="flex items-center justify-between text-slate-400 text-xs mb-2">
             <span>{t.organizer.maxCapacity}</span>
@@ -180,11 +243,10 @@ export const OrganizerDashboard: React.FC = () => {
             {totalCapacity.toLocaleString()}
           </p>
           <p className="mt-2 text-[11px] text-slate-500">
-            Límite regulatorio de Defensa Civil
+            {t.organizer.regulatoryLimit}
           </p>
         </div>
 
-        {/* Metric 3: Occupancy Rate % */}
         <div className="bg-slate-900 border border-slate-800 rounded-2xl p-5 shadow-xl">
           <div className="flex items-center justify-between text-slate-400 text-xs mb-2">
             <span>{t.organizer.occupancyRate}</span>
@@ -202,7 +264,6 @@ export const OrganizerDashboard: React.FC = () => {
           </div>
         </div>
 
-        {/* Metric 4: Remaining Available Spots */}
         <div className="bg-slate-900 border border-slate-800 rounded-2xl p-5 shadow-xl">
           <div className="flex items-center justify-between text-slate-400 text-xs mb-2">
             <span>{t.organizer.availableSpots}</span>
@@ -212,7 +273,7 @@ export const OrganizerDashboard: React.FC = () => {
             {availableSpots.toLocaleString()}
           </p>
           <p className="mt-2 text-[11px] text-slate-500">
-            Plazas libres en el recinto
+            {t.organizer.spotsRemaining}
           </p>
         </div>
       </div>
@@ -221,7 +282,7 @@ export const OrganizerDashboard: React.FC = () => {
       <div className="bg-slate-900 border border-slate-800 rounded-2xl p-6 shadow-xl space-y-3">
         <div className="flex items-center justify-between text-xs font-semibold text-slate-300">
           <span className="flex items-center gap-2">
-            <span>Barra de Saturación del Recinto</span>
+            <span>{t.organizer.saturationBar}</span>
             <span className="font-mono text-slate-400 text-[11px]">
               ({currentCapacity} / {totalCapacity})
             </span>
@@ -229,7 +290,6 @@ export const OrganizerDashboard: React.FC = () => {
           <span className="font-mono text-emerald-400">{occupancyPercent}%</span>
         </div>
 
-        {/* Progress Bar with Colored Gradient */}
         <div className="w-full h-4 bg-slate-950 rounded-full p-0.5 border border-slate-800 overflow-hidden">
           <div
             className={`h-full rounded-full bg-gradient-to-r ${barGradient} transition-all duration-700 ease-out`}
@@ -238,16 +298,15 @@ export const OrganizerDashboard: React.FC = () => {
         </div>
 
         <div className="flex justify-between text-[10px] font-mono text-slate-500 pt-1">
-          <span>0 (Vacío)</span>
-          <span>80% (Preventivo)</span>
-          <span>90% (Saturación)</span>
-          <span>100% (Aforo Máximo)</span>
+          <span>0%</span>
+          <span>80% ({t.organizer.preventive})</span>
+          <span>90% ({t.organizer.saturation})</span>
+          <span>100%</span>
         </div>
       </div>
 
       {/* Grid: Demo Traffic Injector + Real-time Telemetry Stream */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
-        {/* Left: Traffic Injector for 5-Minute Evaluation (5 cols) */}
         <div className="lg:col-span-5 bg-slate-900 border border-slate-800 rounded-2xl p-5 shadow-xl space-y-4">
           <div>
             <h3 className="text-xs font-bold text-white flex items-center gap-2">
@@ -255,7 +314,7 @@ export const OrganizerDashboard: React.FC = () => {
               <span>{t.organizer.trafficSimulator}</span>
             </h3>
             <p className="text-[11px] text-slate-400 mt-0.5">
-              Controla el flujo de personas en directo para demostrar la reacción del aforo en tiempo real.
+              {t.organizer.trafficSimulatorDesc}
             </p>
           </div>
 
@@ -277,14 +336,13 @@ export const OrganizerDashboard: React.FC = () => {
             </button>
           </div>
 
-          {/* Preset Buttons: Jump to 95% (Demo Alert) & Reset */}
           <div className="space-y-2 pt-2 border-t border-slate-800">
             <button
               onClick={handleSimulateThresholdAlert}
               className="w-full flex items-center justify-center gap-2 py-2 px-3 rounded-xl bg-rose-600/20 hover:bg-rose-600/30 border border-rose-500/50 text-rose-300 text-xs font-bold transition-all active:scale-95"
             >
               <AlertTriangle className="w-3.5 h-3.5 text-rose-400" />
-              <span>Disparar Alerta de Aforo Crítico (95%)</span>
+              <span>{t.organizer.triggerCriticalAlert}</span>
             </button>
 
             <button
@@ -297,7 +355,6 @@ export const OrganizerDashboard: React.FC = () => {
           </div>
         </div>
 
-        {/* Right: Real-time Telemetry Stream Feed (7 cols) */}
         <div className="lg:col-span-7 bg-slate-900 border border-slate-800 rounded-2xl p-5 shadow-xl space-y-3">
           <div className="flex items-center justify-between">
             <h3 className="text-xs font-bold text-white flex items-center gap-2">
@@ -336,6 +393,104 @@ export const OrganizerDashboard: React.FC = () => {
             ))}
           </div>
         </div>
+      </div>
+
+      {/* AI Assistant Widget (POST /api/v1/assistant) */}
+      <div className="bg-slate-900 border border-slate-800 rounded-2xl shadow-xl overflow-hidden">
+        <button
+          onClick={() => setIsAssistantOpen(!isAssistantOpen)}
+          className="w-full flex items-center justify-between p-4 hover:bg-slate-800/50 transition-colors"
+        >
+          <div className="flex items-center gap-2">
+            <Bot className="w-5 h-5 text-purple-400" />
+            <span className="text-sm font-bold text-white">{t.organizer.aiAssistant}</span>
+            <span className="text-[10px] font-mono px-2 py-0.5 rounded bg-purple-500/20 text-purple-400 border border-purple-500/30">
+              POST /api/v1/assistant
+            </span>
+          </div>
+          <span className="text-slate-400 text-xs">
+            {isAssistantOpen ? '▲' : '▼'}
+          </span>
+        </button>
+
+        {isAssistantOpen && (
+          <div className="border-t border-slate-800 p-4 space-y-4">
+            <div className="space-y-3 max-h-[300px] overflow-y-auto pr-1">
+              {assistantMessages.map((msg) => (
+                <div
+                  key={msg.id}
+                  className={`flex ${msg.role === 'user' ? 'justify-end' : 'justify-start'}`}
+                >
+                  <div
+                    className={`max-w-[85%] p-3 rounded-xl text-xs whitespace-pre-wrap ${
+                      msg.role === 'user'
+                        ? 'bg-emerald-600 text-white rounded-br-sm'
+                        : 'bg-slate-800 text-slate-200 border border-slate-700 rounded-bl-sm'
+                    }`}
+                  >
+                    {msg.role === 'assistant' && (
+                      <div className="flex items-center gap-1.5 mb-1.5 text-purple-400 text-[10px] font-mono">
+                        <Bot className="w-3 h-3" />
+                        <span>{t.organizer.aiAssistant}</span>
+                        <span className="text-slate-500">• {msg.timestamp}</span>
+                      </div>
+                    )}
+                    {msg.content}
+                  </div>
+                </div>
+              ))}
+              {isAssistantLoading && (
+                <div className="flex justify-start">
+                  <div className="p-3 rounded-xl bg-slate-800 border border-slate-700 text-xs text-slate-400">
+                    <div className="flex items-center gap-2">
+                      <div className="w-2 h-2 rounded-full bg-purple-400 animate-bounce" />
+                      <div className="w-2 h-2 rounded-full bg-purple-400 animate-bounce" style={{ animationDelay: '0.1s' }} />
+                      <div className="w-2 h-2 rounded-full bg-purple-400 animate-bounce" style={{ animationDelay: '0.2s' }} />
+                    </div>
+                  </div>
+                </div>
+              )}
+            </div>
+
+            {/* Quick Intent Chips aligned with backend rootAgent intents */}
+            <div className="flex flex-wrap gap-1.5">
+              {['list_events', 'occupancy_status'].map((intent) => (
+                <button
+                  key={intent}
+                  type="button"
+                  onClick={() => setAssistantInput(intent)}
+                  className="px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-[10px] font-mono text-purple-300 border border-slate-700 transition-colors"
+                >
+                  {intent}
+                </button>
+              ))}
+            </div>
+
+            <form
+              onSubmit={(e) => {
+                e.preventDefault();
+                void handleAssistantSend();
+              }}
+              className="flex gap-2"
+            >
+              <input
+                type="text"
+                value={assistantInput}
+                onChange={(e) => setAssistantInput(e.target.value)}
+                placeholder={t.organizer.assistantPlaceholder}
+                className="flex-1 bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-xs text-white font-mono placeholder:text-slate-600 focus:outline-none focus:border-purple-500"
+              />
+              <button
+                type="submit"
+                disabled={!assistantInput.trim() || isAssistantLoading}
+                className="px-4 py-2 rounded-xl bg-purple-600 hover:bg-purple-500 text-white text-xs font-semibold transition-all disabled:opacity-40 flex items-center gap-1.5"
+              >
+                <Send className="w-3.5 h-3.5" />
+                <span>{t.organizer.send}</span>
+              </button>
+            </form>
+          </div>
+        )}
       </div>
     </div>
   );

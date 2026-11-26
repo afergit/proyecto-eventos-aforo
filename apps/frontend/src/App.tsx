@@ -4,14 +4,16 @@ import { AttendeeView } from './components/attendee/AttendeeView';
 import { GateStaffView } from './components/gate/GateStaffView';
 import { OrganizerDashboard } from './components/organizer/OrganizerDashboard';
 import { LoginModal } from './components/auth/LoginModal';
-import { ApiClient } from './lib/api/client';
+import { ApiClient, telemetryWs } from './lib/api/client';
 import { useAuthStore } from './stores/authStore';
+import { useEventStore } from './stores/eventStore';
 
 export const App: React.FC = () => {
   const [activeTab, setActiveTab] = useState<ActiveTab>('attendee');
   const [isLoginModalOpen, setIsLoginModalOpen] = useState<boolean>(false);
   const [isLiveBackend, setIsLiveBackend] = useState<boolean>(false);
-  const { user } = useAuthStore();
+  const { user, syncSessionWithBackend } = useAuthStore();
+  const { syncTelemetryFromBackend } = useEventStore();
 
   // Check backend health periodically (every 5 seconds)
   useEffect(() => {
@@ -20,23 +22,30 @@ export const App: React.FC = () => {
       const health = await ApiClient.getHealth();
       if (isMounted) {
         setIsLiveBackend(health.isLive);
+        if (health.isLive) {
+          telemetryWs.reconnectIfDisconnected();
+          void syncSessionWithBackend();
+          void syncTelemetryFromBackend();
+        }
       }
     };
 
-    checkHealth();
+    void checkHealth();
     const interval = setInterval(checkHealth, 5000);
     return () => {
       isMounted = false;
       clearInterval(interval);
     };
-  }, []);
+  }, [syncSessionWithBackend, syncTelemetryFromBackend]);
 
-  // Synchronize view tab if user switches role to staff or organizer
+  // Synchronize view tab if user switches role
   useEffect(() => {
     if (user.role === 'STAFF') {
       setActiveTab('gate');
     } else if (user.role === 'ORGANIZER') {
       setActiveTab('organizer');
+    } else if (user.role === 'ATTENDEE') {
+      setActiveTab('attendee');
     }
   }, [user.role]);
 

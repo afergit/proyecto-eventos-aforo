@@ -6,6 +6,16 @@ describe('Auth & SSO Store (Demo Evaluation Flows)', () => {
     useAuthStore.getState().logout();
   });
 
+  it('allows logging in via traditional credentials with fallback support', async () => {
+    const result = await useAuthStore.getState().loginWithCredentials('staff@eventos.com', 'Admin123*');
+    expect(result.success).toBe(true);
+
+    const state = useAuthStore.getState();
+    expect(state.isAuthenticated).toBe(true);
+    expect(state.user.role).toBe('STAFF');
+    expect(state.token.length).toBeGreaterThan(10);
+  });
+
   it('allows logging in via Google SSO simulation and sets JWT token', async () => {
     expect(useAuthStore.getState().isAuthenticated).toBe(false);
 

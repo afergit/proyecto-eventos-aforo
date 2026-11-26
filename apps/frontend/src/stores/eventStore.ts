@@ -1,8 +1,15 @@
 import { create } from 'zustand';
-import { telemetryWs } from '../lib/api/client';
+import { ApiClient, telemetryWs } from '../lib/api/client';
 
 export type TicketTier = 'General' | 'VIP' | 'Backstage';
-export type TicketState = 'VALID' | 'USED' | 'RESOLD' | 'EXPIRED';
+export type TicketState = 'VALID' | 'USED' | 'TRANSFERRED' | 'EXPIRED';
+
+export interface VoucherItem {
+  id: string;
+  type: 'MERCH_DISCOUNT' | 'DRINK_PASS' | 'SNACK_PASS';
+  status: 'ISSUED' | 'REDEEMED' | 'CANCELLED';
+  redeemedAt?: string;
+}
 
 export interface TicketItem {
   id: string;
@@ -13,21 +20,27 @@ export interface TicketItem {
   buyerName: string;
   buyerDni: string;
   status: TicketState;
-  qrHash: string;
+  qrToken: string;
   issuedAt: string;
   expiresInSeconds: number;
-  nonce: string;
+  transactionId?: string;
+  voucher?: VoucherItem;
 }
 
 export interface GateLogEntry {
   id: string;
   ticketId: string;
   attendeeName: string;
-  tier: TicketTier;
+  tier: string;
   gate: string;
   timestamp: string;
-  status: TicketState | 'INVALID_CODE';
+  status: 'VALID' | 'USED' | 'TRANSFERRED' | 'EXPIRED' | 'INVALID_CODE';
   reason: string;
+  nationalId?: string;
+  currentCapacity?: number;
+  totalCapacity?: number;
+  occupancyPercentage?: number;
+  alertLevel?: string;
 }
 
 export interface EventState {
@@ -37,6 +50,7 @@ export interface EventState {
   eventDate: string;
   totalCapacity: number;
   currentCapacity: number;
+  alertLevel: 'NORMAL' | 'WARNING_SATURATION' | 'CRITICAL_SATURATION';
   ticketsAvailable: {
     General: number;
     VIP: number;
@@ -47,106 +61,110 @@ export interface EventState {
   lastScanResult: GateLogEntry | null;
 
   // Actions
-  purchaseTickets: (tier: TicketTier, quantity: number, buyerName: string, buyerDni: string, voucher?: string) => Promise<{ success: boolean; ticketIds: string[] }>;
-  rotateQrHash: (ticketId: string) => void;
-  listTicketForResale: (ticketId: string, resalePrice: number) => void;
-  validateGateAccess: (ticketIdOrHash: string) => GateLogEntry;
+  purchaseTickets: (
+    tier: TicketTier,
+    quantity: number,
+    buyerName: string,
+    buyerDni: string
+  ) => Promise<{ success: boolean; ticketIds: string[]; error?: string }>;
+  rotateQrToken: (ticketId: string) => Promise<void>;
+  resellTicket: (
+    ticketId: string,
+    newOwnerId: string,
+    newNationalId: string,
+    resalePrice: number
+  ) => Promise<{ success: boolean; transactionId?: string; newTicketId?: string; error?: string }>;
+  redeemVoucher: (ticketId: string, voucherId: string) => Promise<{ success: boolean; error?: string }>;
+  validateGateAccess: (qrToken: string) => Promise<GateLogEntry>;
+  syncTelemetryFromBackend: () => Promise<boolean>;
   simulateBurstEntry: (count?: number) => void;
   simulateExit: (count?: number) => void;
   resetCapacity: () => void;
   clearLastScanResult: () => void;
 }
 
-const generateMockQrJwt = (ticketId: string, tier: string, dni: string): { hash: string; nonce: string } => {
+const generateMockQrToken = (ticketId: string, tier: string, dni: string): string => {
   const nonce = Math.random().toString(36).substring(2, 10).toUpperCase();
   const payload = {
     sub: ticketId,
-    aud: 'evt-usil-2026',
+    aud: 'evt_demo_fest_2026',
     tier,
     dni,
     nonce,
     iat: Math.floor(Date.now() / 1000),
-    exp: Math.floor(Date.now() / 1000) + 30,
+    exp: Math.floor(Date.now() / 1000) + 300,
   };
   const encoded = btoa(JSON.stringify(payload));
   const signature = Array.from(nonce).map((c) => c.charCodeAt(0).toString(16)).join('').slice(0, 16);
-  return {
-    hash: `eyJhbGciOiJIUzI1NiJ9.${encoded}.${signature}`,
-    nonce,
-  };
+  return `eyJhbGciOiJIUzI1NiJ9.${encoded}.${signature}`;
 };
 
 const INITIAL_TICKETS: TicketItem[] = [
   {
-    id: 'TCK-USIL-VIP-701',
-    eventId: 'evt-usil-2026',
+    id: 'tck_demo_vip_001',
+    eventId: 'evt_demo_fest_2026',
     eventTitle: 'USIL Tech & Music Fest 2026',
     tier: 'VIP',
     price: 120,
     buyerName: 'Carlos Mendoza',
     buyerDni: '72849102',
     status: 'VALID',
-    qrHash: generateMockQrJwt('TCK-USIL-VIP-701', 'VIP', '72849102').hash,
+    qrToken: generateMockQrToken('tck_demo_vip_001', 'VIP', '72849102'),
     issuedAt: new Date(Date.now() - 3600000).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
-    expiresInSeconds: 30,
-    nonce: '7F9A2B1C',
+    expiresInSeconds: 300,
+    transactionId: 'txn_demo_001',
+    voucher: { id: 'vch_demo_001', type: 'MERCH_DISCOUNT', status: 'ISSUED' },
   },
   {
-    id: 'TCK-USIL-GEN-304',
-    eventId: 'evt-usil-2026',
+    id: 'tck_demo_gen_002',
+    eventId: 'evt_demo_fest_2026',
     eventTitle: 'USIL Tech & Music Fest 2026',
     tier: 'General',
     price: 50,
     buyerName: 'Carlos Mendoza',
     buyerDni: '72849102',
     status: 'VALID',
-    qrHash: generateMockQrJwt('TCK-USIL-GEN-304', 'General', '72849102').hash,
+    qrToken: generateMockQrToken('tck_demo_gen_002', 'General', '72849102'),
     issuedAt: new Date(Date.now() - 7200000).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
-    expiresInSeconds: 30,
-    nonce: '3D4E5F6A',
+    expiresInSeconds: 300,
+    transactionId: 'txn_demo_002',
+    voucher: { id: 'vch_demo_002', type: 'DRINK_PASS', status: 'ISSUED' },
   },
 ];
 
 const INITIAL_LOGS: GateLogEntry[] = [
   {
     id: 'log-001',
-    ticketId: 'TCK-USIL-GEN-102',
+    ticketId: 'tck_demo_gen_100',
     attendeeName: 'Andrea Rojas',
     tier: 'General',
-    gate: 'Torniquete 1 (Puerta Norte)',
+    gate: 'Turnstile #1 (North Gate)',
     timestamp: '19:42:15',
     status: 'VALID',
-    reason: 'Acceso autorizado. Firma JWT verificada.',
+    reason: 'Access granted. JWT signature verified.',
+    nationalId: '65432109',
   },
   {
     id: 'log-002',
-    ticketId: 'TCK-USIL-VIP-045',
+    ticketId: 'tck_demo_vip_045',
     attendeeName: 'Diego Salcedo',
     tier: 'VIP',
-    gate: 'Torniquete 2 (VIP Access)',
+    gate: 'Turnstile #2 (VIP Access)',
     timestamp: '19:43:02',
     status: 'VALID',
-    reason: 'Acceso autorizado. Zona VIP habilitada.',
-  },
-  {
-    id: 'log-003',
-    ticketId: 'TCK-USIL-GEN-102',
-    attendeeName: 'Intruso / Duplicado',
-    tier: 'General',
-    gate: 'Torniquete 3 (Puerta Sur)',
-    timestamp: '19:44:18',
-    status: 'USED',
-    reason: '¡Alerta de Fraude! Entrada ya escaneada previamente a las 19:42:15.',
+    reason: 'Access granted. VIP zone enabled.',
+    nationalId: '78901234',
   },
 ];
 
 export const useEventStore = create<EventState>((set, get) => ({
-  eventId: 'evt-usil-2026',
+  eventId: 'evt_demo_fest_2026',
   eventTitle: 'USIL Tech & Music Fest 2026',
   venueName: 'Estadio Principal Campus Arona',
   eventDate: 'Sábado 28 Nov 2026 - 18:00 hrs',
   totalCapacity: 2500,
   currentCapacity: 1845,
+  alertLevel: 'NORMAL',
   ticketsAvailable: {
     General: 240,
     VIP: 85,
@@ -156,43 +174,71 @@ export const useEventStore = create<EventState>((set, get) => ({
   gateLogs: INITIAL_LOGS,
   lastScanResult: null,
 
-  purchaseTickets: async (tier, quantity, buyerName, buyerDni, _voucher) => {
+  purchaseTickets: async (tier, quantity, buyerName, buyerDni) => {
     const state = get();
     const available = state.ticketsAvailable[tier];
 
-    // Optimistic Concurrency Check (OCC rule)
     if (available < quantity) {
-      return { success: false, ticketIds: [] };
+      return { success: false, ticketIds: [], error: 'Not enough tickets available' };
     }
 
     const priceMap: Record<TicketTier, number> = { General: 50, VIP: 120, Backstage: 250 };
-    const newTickets: TicketItem[] = [];
     const generatedIds: string[] = [];
+    const newTickets: TicketItem[] = [];
+    let backendAvailableAfter: number | undefined;
 
     for (let i = 0; i < quantity; i++) {
-      const id = `TCK-USIL-${tier.substring(0, 3).toUpperCase()}-${Math.floor(100 + Math.random() * 900)}`;
-      const { hash, nonce } = generateMockQrJwt(id, tier, buyerDni);
-      generatedIds.push(id);
+      const response = await ApiClient.purchaseTicket({
+        nationalId: buyerDni,
+        ticketTier: tier,
+      });
+
+      if (!response.success || !response.data) {
+        return {
+          success: false,
+          ticketIds: generatedIds,
+          error: response.error || 'Ticket purchase failed',
+        };
+      }
+
+      const d = response.data;
+      const ticketId = d.ticket.id;
+      generatedIds.push(ticketId);
+      if (response.source === 'live' && typeof d.event?.availableTickets === 'number') {
+        backendAvailableAfter = d.event.availableTickets;
+      }
+
+      const qrResponse = await ApiClient.fetchQrToken(ticketId);
+      const qrToken = qrResponse.data?.qrToken || generateMockQrToken(ticketId, tier, buyerDni);
+      const voucherRaw = d.voucher || d.ticket.voucher;
+
       newTickets.push({
-        id,
-        eventId: state.eventId,
+        id: ticketId,
+        eventId: d.ticket.eventId || state.eventId,
         eventTitle: state.eventTitle,
         tier,
         price: priceMap[tier],
         buyerName,
         buyerDni,
         status: 'VALID',
-        qrHash: hash,
+        qrToken,
         issuedAt: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
-        expiresInSeconds: 30,
-        nonce,
+        expiresInSeconds: qrResponse.data?.expiresIn || 300,
+        transactionId: d.transactionId,
+        voucher: voucherRaw
+          ? {
+              id: voucherRaw.id,
+              type: voucherRaw.type as VoucherItem['type'],
+              status: (voucherRaw.status || 'ISSUED') as VoucherItem['status'],
+            }
+          : undefined,
       });
     }
 
     set({
       ticketsAvailable: {
         ...state.ticketsAvailable,
-        [tier]: state.ticketsAvailable[tier] - quantity,
+        [tier]: backendAvailableAfter !== undefined ? backendAvailableAfter : state.ticketsAvailable[tier] - quantity,
       },
       userTickets: [...newTickets, ...state.userTickets],
     });
@@ -200,16 +246,21 @@ export const useEventStore = create<EventState>((set, get) => ({
     return { success: true, ticketIds: generatedIds };
   },
 
-  rotateQrHash: (ticketId: string) => {
+  rotateQrToken: async (ticketId: string) => {
+    const response = await ApiClient.fetchQrToken(ticketId);
+    const ticket = get().userTickets.find((t) => t.id === ticketId);
+
+    const newToken =
+      response.data?.qrToken ||
+      generateMockQrToken(ticketId, ticket?.tier || 'General', ticket?.buyerDni || '00000000');
+
     set((state) => ({
       userTickets: state.userTickets.map((t) => {
         if (t.id === ticketId) {
-          const { hash, nonce } = generateMockQrJwt(t.id, t.tier, t.buyerDni);
           return {
             ...t,
-            qrHash: hash,
-            nonce,
-            expiresInSeconds: 30,
+            qrToken: newToken,
+            expiresInSeconds: response.data?.expiresIn || 300,
           };
         }
         return t;
@@ -217,36 +268,159 @@ export const useEventStore = create<EventState>((set, get) => ({
     }));
   },
 
-  listTicketForResale: (ticketId: string, resalePrice: number) => {
+  resellTicket: async (ticketId, newOwnerId, newNationalId, resalePrice) => {
+    const response = await ApiClient.resellTicket(ticketId, {
+      newOwnerId,
+      newNationalId,
+      resalePrice,
+    });
+
+    if (response.success && response.data) {
+      set((state) => ({
+        userTickets: state.userTickets.map((t) => {
+          if (t.id === ticketId) {
+            return { ...t, status: 'TRANSFERRED' as TicketState };
+          }
+          return t;
+        }),
+      }));
+      return {
+        success: true,
+        transactionId: response.data.transactionId,
+        newTicketId: response.data.newTicket?.id,
+      };
+    }
+
+    return {
+      success: false,
+      error: response.error || 'Atomic resale transfer rejected',
+    };
+  },
+
+  redeemVoucher: async (ticketId, voucherId) => {
+    const response = await ApiClient.redeemVoucher(voucherId);
+
+    if (!response.success) {
+      return { success: false, error: response.error || 'Voucher redemption failed' };
+    }
+
     set((state) => ({
       userTickets: state.userTickets.map((t) => {
-        if (t.id === ticketId) {
+        if (t.id === ticketId && t.voucher?.id === voucherId) {
           return {
             ...t,
-            status: 'RESOLD',
-            resalePrice,
+            voucher: {
+              ...t.voucher,
+              status: 'REDEEMED' as const,
+              redeemedAt: response.data?.voucher?.redeemedAt || new Date().toISOString(),
+            },
           };
         }
         return t;
       }),
     }));
+
+    return { success: true };
   },
 
-  validateGateAccess: (ticketIdOrHash: string) => {
-    const state = get();
-    const query = ticketIdOrHash.trim();
+  validateGateAccess: async (qrToken: string) => {
     const nowTime = new Date().toLocaleTimeString();
 
-    // Look up in tickets
+    const response = await ApiClient.checkIn(qrToken);
+
+    if (response.source === 'live') {
+      let logEntry: GateLogEntry;
+
+      if (response.success && response.data) {
+        const d = response.data;
+        logEntry = {
+          id: `log-${Date.now()}`,
+          ticketId: d.ticketId,
+          attendeeName: `DNI ${d.attendeeNationalId}`,
+          tier: 'Verified Pass',
+          gate: 'Turnstile #1 (Main Gate)',
+          timestamp: nowTime,
+          status: 'VALID',
+          reason: 'ACCESS GRANTED: Cryptographic signature verified. Capacity +1.',
+          nationalId: d.attendeeNationalId,
+          currentCapacity: d.currentCapacity,
+          totalCapacity: d.totalCapacity,
+          occupancyPercentage: d.occupancyPercentage,
+          alertLevel: d.alertLevel,
+        };
+
+        set((s) => ({
+          currentCapacity: d.currentCapacity,
+          totalCapacity: d.totalCapacity,
+          alertLevel: (d.alertLevel as EventState['alertLevel']) || 'NORMAL',
+          userTickets: s.userTickets.map((t) =>
+            t.id === d.ticketId ? { ...t, status: 'USED' as TicketState } : t
+          ),
+          gateLogs: [logEntry, ...s.gateLogs],
+          lastScanResult: logEntry,
+        }));
+
+        telemetryWs.notify({
+          currentCapacity: d.currentCapacity,
+          totalCapacity: d.totalCapacity,
+          occupancyPercent: d.occupancyPercentage,
+          lastScan: {
+            ticketId: d.ticketId,
+            attendeeName: `DNI ${d.attendeeNationalId}`,
+            tier: 'Verified',
+            status: 'VALID',
+            gate: 'Turnstile #1',
+            timestamp: nowTime,
+          },
+        });
+
+        return logEntry;
+      } else {
+        const errText = response.error || 'Validation failed';
+        const isDuplicate = response.code === 'DOUBLE_ENTRY_VIOLATION';
+        const isTransferred = errText.includes('TRANSFERRED') || errText.includes('REVOKED');
+        const isExpired = errText.toLowerCase().includes('expir');
+
+        logEntry = {
+          id: `log-${Date.now()}`,
+          ticketId: 'QR-CHECK',
+          attendeeName: isDuplicate ? 'Duplicate Attempt' : 'Blocked Entry',
+          tier: 'N/A',
+          gate: 'Turnstile #1 (Main Gate)',
+          timestamp: nowTime,
+          status: isDuplicate
+            ? 'USED'
+            : isTransferred
+            ? 'TRANSFERRED'
+            : isExpired
+            ? 'EXPIRED'
+            : 'INVALID_CODE',
+          reason: `ACCESS DENIED: ${errText}`,
+        };
+
+        set((s) => ({
+          gateLogs: [logEntry, ...s.gateLogs],
+          lastScanResult: logEntry,
+        }));
+
+        return logEntry;
+      }
+    }
+
+    // Mock fallback for offline demo
+    const state = get();
+    const query = qrToken.trim();
+    const upperQuery = query.toUpperCase();
+
     const matchedTicket = state.userTickets.find(
-      (t) => t.id.toLowerCase() === query.toLowerCase() || t.qrHash === query
+      (t) => t.id.toLowerCase() === query.toLowerCase() || t.qrToken === query
     );
 
     let resultStatus: GateLogEntry['status'] = 'VALID';
-    let resultReason = 'Acceso concedido. Entrada válida y vigente.';
-    let attendeeName = 'Asistente Registrado';
-    let tier: TicketTier = 'General';
-    let ticketId = query.toUpperCase();
+    let resultReason = 'ACCESS GRANTED: Valid entry. Capacity +1.';
+    let attendeeName = 'Registered Attendee';
+    let tier = 'General';
+    let ticketId = query.substring(0, 20);
 
     if (matchedTicket) {
       ticketId = matchedTicket.id;
@@ -255,21 +429,21 @@ export const useEventStore = create<EventState>((set, get) => ({
 
       if (matchedTicket.status === 'USED') {
         resultStatus = 'USED';
-        resultReason = 'ACCESO DENEGADO: Entrada ya fue escaneada previamente.';
-      } else if (matchedTicket.status === 'RESOLD') {
-        resultStatus = 'RESOLD';
-        resultReason = 'ACCESO DENEGADO: Entrada transferida o en pool de reventa antifraude.';
+        resultReason = 'ACCESS DENIED: Ticket already scanned. DOUBLE_ENTRY_VIOLATION.';
+      } else if (matchedTicket.status === 'TRANSFERRED') {
+        resultStatus = 'TRANSFERRED';
+        resultReason = 'ACCESS DENIED: Ticket was transferred/resold. Original revoked.';
       } else if (matchedTicket.status === 'EXPIRED') {
         resultStatus = 'EXPIRED';
-        resultReason = 'ACCESO DENEGADO: El código QR expiró (debe refrescar la app).';
+        resultReason = 'ACCESS DENIED: QR token expired. Attendee must refresh.';
       } else {
-        // Mark as used and increment live capacity!
         resultStatus = 'VALID';
-        resultReason = 'ACCESO PERMITIDO: Código criptográfico válido. Aforo +1.';
-        
-        // Update ticket to USED
+        resultReason = 'ACCESS GRANTED: Cryptographic code valid. Capacity +1.';
+
         set((s) => ({
-          userTickets: s.userTickets.map((t) => (t.id === ticketId ? { ...t, status: 'USED' } : t)),
+          userTickets: s.userTickets.map((t) =>
+            t.id === ticketId ? { ...t, status: 'USED' as TicketState } : t
+          ),
           currentCapacity: Math.min(s.totalCapacity, s.currentCapacity + 1),
         }));
 
@@ -282,28 +456,31 @@ export const useEventStore = create<EventState>((set, get) => ({
             attendeeName,
             tier,
             status: 'VALID',
-            gate: 'Torniquete 1',
+            gate: 'Turnstile #1',
             timestamp: nowTime,
           },
         });
       }
-    } else if (query.includes('DUPLICATE') || query.includes('dup')) {
+    } else if (upperQuery.includes('DUPLICATE') || upperQuery.includes('DUP')) {
       resultStatus = 'USED';
-      resultReason = 'ACCESO DENEGADO: Ticket duplicado detectado.';
-      attendeeName = 'Intento de Copia';
-    } else if (query.includes('EXPIRED') || query.includes('exp')) {
+      resultReason = 'ACCESS DENIED: Duplicate ticket detected (DOUBLE_ENTRY_VIOLATION).';
+      attendeeName = 'Duplicate Attempt';
+    } else if (upperQuery.includes('RESOLD') || upperQuery.includes('TRANSFERRED') || upperQuery.includes('REVOKED')) {
+      resultStatus = 'TRANSFERRED';
+      resultReason = 'ACCESS DENIED: Ticket transferred/revoked via atomic resale.';
+      attendeeName = 'Revoked Ticket';
+    } else if (upperQuery.includes('EXPIRED')) {
       resultStatus = 'EXPIRED';
-      resultReason = 'ACCESO DENEGADO: Token QR temporal expirado.';
-      attendeeName = 'Token Caducado';
-    } else if (query.length < 5) {
+      resultReason = 'ACCESS DENIED: QR token expired.';
+      attendeeName = 'Expired Token';
+    } else if (query.length < 10) {
       resultStatus = 'INVALID_CODE';
-      resultReason = 'ACCESO DENEGADO: Código irreconocible o hash corrupto.';
-      attendeeName = 'Desconocido';
+      resultReason = 'ACCESS DENIED: Unrecognized code or corrupted hash.';
+      attendeeName = 'Unknown';
     } else {
-      // Valid voucher / fast check-in pass
       resultStatus = 'VALID';
-      resultReason = 'ACCESO PERMITIDO: Voucher corporativo / convenio verificado.';
-      attendeeName = `Voucher ${query.substring(0, 8)}`;
+      resultReason = 'ACCESS GRANTED: Token verified (mock). Capacity +1.';
+      attendeeName = `Token ${query.substring(0, 8)}...`;
       set((s) => ({
         currentCapacity: Math.min(s.totalCapacity, s.currentCapacity + 1),
       }));
@@ -314,7 +491,7 @@ export const useEventStore = create<EventState>((set, get) => ({
       ticketId,
       attendeeName,
       tier,
-      gate: 'Torniquete 1 (Puerta Principal)',
+      gate: 'Turnstile #1 (Main Gate)',
       timestamp: nowTime,
       status: resultStatus,
       reason: resultReason,
@@ -326,6 +503,21 @@ export const useEventStore = create<EventState>((set, get) => ({
     }));
 
     return logEntry;
+  },
+
+  syncTelemetryFromBackend: async () => {
+    const response = await ApiClient.fetchTelemetry();
+    if (response.success && response.data) {
+      const d = response.data;
+      set((s) => ({
+        eventTitle: d.title || s.eventTitle,
+        currentCapacity: d.currentCapacity,
+        totalCapacity: d.totalCapacity,
+        alertLevel: (d.alertLevel as EventState['alertLevel']) || 'NORMAL',
+      }));
+      return true;
+    }
+    return false;
   },
 
   simulateBurstEntry: (count = 5) => {

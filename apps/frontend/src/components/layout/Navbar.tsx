@@ -2,7 +2,6 @@ import React, { useState } from 'react';
 import {
   Ticket,
   QrCode,
-  ShieldAlert,
   BarChart3,
   Globe,
   Radio,
@@ -11,7 +10,6 @@ import {
   ChevronDown,
   Menu,
   X,
-  Sparkles,
 } from 'lucide-react';
 import { useI18nStore } from '../../lib/i18n/useI18n';
 import { useAuthStore, type UserRole } from '../../stores/authStore';
@@ -41,19 +39,19 @@ export const Navbar: React.FC<NavbarProps> = ({
       id: 'attendee' as ActiveTab,
       label: t.nav.catalog,
       icon: Ticket,
-      badge: 'Billetera QR',
+      badge: t.nav.badgeQr,
     },
     {
       id: 'gate' as ActiveTab,
       label: t.nav.gateCheckIn,
       icon: QrCode,
-      badge: 'Staff',
+      badge: t.nav.badgeStaff,
     },
     {
       id: 'organizer' as ActiveTab,
       label: t.nav.organizerDashboard,
       icon: BarChart3,
-      badge: 'En Vivo',
+      badge: t.nav.badgeLive,
     },
   ];
 
@@ -117,7 +115,7 @@ export const Navbar: React.FC<NavbarProps> = ({
                   ? 'bg-emerald-500/10 text-emerald-400 border-emerald-500/30'
                   : 'bg-amber-500/10 text-amber-400 border-amber-500/30'
               }`}
-              title={isLiveBackend ? 'Backend Bun + Hono activo en http://localhost:4000' : 'Modo fallback con emulación determinista'}
+              title={isLiveBackend ? t.common.liveBackendTooltip : t.common.demoModeTooltip}
             >
               <Radio className={`w-3 h-3 ${isLiveBackend ? 'animate-pulse text-emerald-400' : 'text-amber-400'}`} />
               <span>{isLiveBackend ? t.common.liveBackend : t.common.demoMode}</span>
@@ -162,7 +160,6 @@ export const Navbar: React.FC<NavbarProps> = ({
                   <ChevronDown className="w-3.5 h-3.5 text-slate-400" />
                 </button>
 
-                {/* Dropdown Menu */}
                 {isUserMenuOpen && (
                   <div className="absolute right-0 mt-2 w-64 rounded-xl bg-slate-900 border border-slate-800 shadow-2xl p-2 z-50 animate-in fade-in slide-in-from-top-2 duration-150">
                     <div className="p-2 border-b border-slate-800 mb-1.5">
@@ -207,7 +204,17 @@ export const Navbar: React.FC<NavbarProps> = ({
                       </button>
                     </div>
 
-                    <div className="border-t border-slate-800 mt-2 pt-1.5">
+                    <div className="border-t border-slate-800 mt-2 pt-1.5 space-y-1">
+                      <button
+                        onClick={() => {
+                          setIsUserMenuOpen(false);
+                          onOpenLoginModal();
+                        }}
+                        className="w-full text-left px-2.5 py-1.5 rounded-lg text-xs text-emerald-400 hover:bg-emerald-500/10 flex items-center gap-2"
+                      >
+                        <User className="w-3.5 h-3.5" />
+                        <span>{t.common.login} / SSO</span>
+                      </button>
                       <button
                         onClick={() => {
                           logout();

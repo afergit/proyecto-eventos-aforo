@@ -11,13 +11,16 @@
   },
   "dependencies": {
     "@sistema-eventos/shared": "workspace:*",
+    "@types/qrcode.react": "^1.0.5",
     "clsx": "^2.1.1",
     "lucide-react": "^0.460.0",
+    "qrcode.react": "^4.2.0",
     "react": "^18.3.1",
     "react-dom": "^18.3.1",
     "zustand": "^5.0.1"
   },
   "devDependencies": {
+    "@types/bun": "^1.4.5",
     "@types/react": "^18.3.12",
     "@types/react-dom": "^18.3.1",
     "@vitejs/plugin-react": "^4.3.3",

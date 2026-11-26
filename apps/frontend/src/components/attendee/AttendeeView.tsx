@@ -5,9 +5,10 @@ import {
   MapPin,
   ShieldCheck,
   CheckCircle2,
-  Sparkles,
+  AlertCircle,
   ArrowRightLeft,
-  Info,
+  Gift,
+  Tag,
 } from 'lucide-react';
 import { useI18nStore } from '../../lib/i18n/useI18n';
 import { useEventStore, type TicketTier, type TicketItem } from '../../stores/eventStore';
@@ -24,43 +25,50 @@ export const AttendeeView: React.FC = () => {
     ticketsAvailable,
     userTickets,
     purchaseTickets,
-    listTicketForResale,
+    resellTicket,
+    redeemVoucher,
   } = useEventStore();
 
   const [activeSubTab, setActiveSubTab] = useState<'catalog' | 'tickets'>('catalog');
   const [selectedTier, setSelectedTier] = useState<TicketTier>('General');
-  const [quantity, setQuantity] = useState<number>(1);
+  const [quantity] = useState<number>(1);
   const [buyerName, setBuyerName] = useState<string>(user?.name || 'Carlos Mendoza');
-  const [buyerDni, setBuyerDni] = useState<string>(user?.dni || '72849102');
-  const [voucherCode, setVoucherCode] = useState<string>('CONVENIO-USIL-2026');
+  const [buyerDni, setBuyerDni] = useState<string>(user?.dni || '74839201');
   const [isProcessing, setIsProcessing] = useState<boolean>(false);
   const [purchaseSuccess, setPurchaseSuccess] = useState<boolean>(false);
+  const [purchaseError, setPurchaseError] = useState<string | null>(null);
+  const [lastTransactionId, setLastTransactionId] = useState<string | null>(null);
 
   // Resale modal state
   const [resellingTicket, setResellingTicket] = useState<TicketItem | null>(null);
   const [resalePrice, setResalePrice] = useState<number>(55);
-  const [resaleSuccessNotice, setResaleSuccessNotice] = useState<string | null>(null);
+  const [newOwnerId, setNewOwnerId] = useState<string>('usr_buyer_99');
+  const [newNationalId, setNewNationalId] = useState<string>('88776655');
+  const [resaleNotice, setResaleNotice] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
+
+  // Voucher redeem state
+  const [redeemingVoucherId, setRedeemingVoucherId] = useState<string | null>(null);
 
   const tiers: { id: TicketTier; name: string; price: number; desc: string; color: string }[] = [
     {
       id: 'General',
       name: t.attendee.tierGeneral,
       price: 50,
-      desc: 'Acceso a pista general, zonas de comida y escenarios principales.',
+      desc: t.attendee.tierGeneralDesc,
       color: 'border-slate-700 bg-slate-900/60',
     },
     {
       id: 'VIP',
       name: t.attendee.tierVip,
       price: 120,
-      desc: 'Plataforma elevada, barra libre, baños preferentes y fast-track.',
+      desc: t.attendee.tierVipDesc,
       color: 'border-emerald-500/50 bg-emerald-950/20',
     },
     {
       id: 'Backstage',
       name: t.attendee.tierBackstage,
       price: 250,
-      desc: 'Pase exclusivo tras bambalinas, photo opportunity con artistas y catering.',
+      desc: t.attendee.tierBackstageDesc,
       color: 'border-purple-500/50 bg-purple-950/20',
     },
   ];
@@ -71,30 +79,59 @@ export const AttendeeView: React.FC = () => {
 
     setIsProcessing(true);
     setPurchaseSuccess(false);
+    setPurchaseError(null);
+    setLastTransactionId(null);
 
-    const result = await purchaseTickets(selectedTier, quantity, buyerName, buyerDni, voucherCode);
+    const result = await purchaseTickets(selectedTier, quantity, buyerName, buyerDni);
 
     setIsProcessing(false);
     if (result.success) {
       setPurchaseSuccess(true);
+      const latestTicket = useEventStore.getState().userTickets[0];
+      setLastTransactionId(latestTicket?.transactionId || null);
       setTimeout(() => {
         setPurchaseSuccess(false);
         setActiveSubTab('tickets');
-      }, 1500);
+      }, 2000);
+    } else {
+      setPurchaseError(result.error || t.attendee.purchaseErrorMsg);
     }
   };
 
   const handleOpenResale = (ticket: TicketItem) => {
     setResellingTicket(ticket);
-    setResalePrice(Math.round(ticket.price * 1.05)); // max 110%
+    setResalePrice(Math.round(ticket.price * 1.05));
   };
 
-  const handleConfirmResale = () => {
+  const handleConfirmResale = async () => {
     if (!resellingTicket) return;
-    listTicketForResale(resellingTicket.id, resalePrice);
-    setResaleSuccessNotice(t.attendee.resaleSuccess);
+    const result = await resellTicket(resellingTicket.id, newOwnerId, newNationalId, resalePrice);
+    if (result.success) {
+      const newTicketSuffix = result.newTicketId ? ` • ${t.attendee.resaleNewTicket}: ${result.newTicketId}` : '';
+      setResaleNotice({
+        type: 'success',
+        text: `${t.attendee.resaleSuccess} (Txn: ${result.transactionId}${newTicketSuffix})`,
+      });
+    } else {
+      setResaleNotice({
+        type: 'error',
+        text: result.error || 'Atomic resale rejected',
+      });
+    }
     setResellingTicket(null);
-    setTimeout(() => setResaleSuccessNotice(null), 4000);
+    setTimeout(() => setResaleNotice(null), 6000);
+  };
+
+  const handleRedeemVoucher = async (ticketId: string, voucherId: string) => {
+    setRedeemingVoucherId(voucherId);
+    await redeemVoucher(ticketId, voucherId);
+    setTimeout(() => setRedeemingVoucherId(null), 600);
+  };
+
+  const getVoucherLabel = (type: string) => {
+    if (type === 'MERCH_DISCOUNT') return `🎁 ${t.attendee.voucherMerch}`;
+    if (type === 'SNACK_PASS') return `🍿 ${t.attendee.voucherSnack}`;
+    return `🍺 ${t.attendee.voucherDrink}`;
   };
 
   return (
@@ -128,11 +165,21 @@ export const AttendeeView: React.FC = () => {
         </div>
       </div>
 
-      {/* Success Notification Banner */}
-      {resaleSuccessNotice && (
-        <div className="p-4 rounded-xl bg-emerald-500/10 border border-emerald-500/30 text-emerald-400 text-xs flex items-center gap-2 animate-in fade-in">
-          <CheckCircle2 className="w-4 h-4 shrink-0" />
-          <span>{resaleSuccessNotice}</span>
+      {/* Resale Notification Banner */}
+      {resaleNotice && (
+        <div
+          className={`p-4 rounded-xl text-xs flex items-center gap-2 animate-in fade-in border ${
+            resaleNotice.type === 'success'
+              ? 'bg-emerald-500/10 border-emerald-500/30 text-emerald-400'
+              : 'bg-rose-500/10 border-rose-500/30 text-rose-400'
+          }`}
+        >
+          {resaleNotice.type === 'success' ? (
+            <CheckCircle2 className="w-4 h-4 shrink-0" />
+          ) : (
+            <AlertCircle className="w-4 h-4 shrink-0" />
+          )}
+          <span>{resaleNotice.text}</span>
         </div>
       )}
 
@@ -141,12 +188,11 @@ export const AttendeeView: React.FC = () => {
         <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
           {/* Left Column: Event Card & Tier Selection */}
           <div className="lg:col-span-2 space-y-6">
-            {/* Event Hero Banner */}
             <div className="relative overflow-hidden rounded-2xl bg-gradient-to-r from-emerald-950 via-slate-900 to-slate-900 border border-emerald-500/30 p-6 shadow-xl">
               <div className="absolute top-0 right-0 -mr-8 -mt-8 w-44 h-44 rounded-full bg-emerald-500/10 blur-3xl" />
               <div className="relative z-10">
                 <span className="px-3 py-1 rounded-full text-[10px] font-mono font-semibold bg-emerald-500/20 text-emerald-300 border border-emerald-500/40">
-                  EVENTO OFICIAL TICS316
+                  {t.attendee.officialEventBadge}
                 </span>
                 <h2 className="text-xl sm:text-2xl font-black text-white mt-2 tracking-tight">
                   {eventTitle}
@@ -164,7 +210,6 @@ export const AttendeeView: React.FC = () => {
               </div>
             </div>
 
-            {/* Tier Selector Cards */}
             <div>
               <h3 className="text-sm font-bold text-white mb-3">
                 {t.attendee.selectPackage}
@@ -206,7 +251,7 @@ export const AttendeeView: React.FC = () => {
             </div>
           </div>
 
-          {/* Right Column: Checkout & Voucher Form */}
+          {/* Right Column: Checkout Form */}
           <div className="bg-slate-900 border border-slate-800 rounded-2xl p-6 shadow-xl h-fit">
             <h3 className="text-sm font-bold text-white flex items-center gap-2 mb-4">
               <ShieldCheck className="w-4 h-4 text-emerald-400" />
@@ -214,28 +259,6 @@ export const AttendeeView: React.FC = () => {
             </h3>
 
             <form onSubmit={handlePurchase} className="space-y-4">
-              <div>
-                <label className="block text-xs font-medium text-slate-300 mb-1">
-                  {t.attendee.ticketQuantity}
-                </label>
-                <div className="flex items-center gap-2">
-                  {[1, 2, 3, 4].map((num) => (
-                    <button
-                      type="button"
-                      key={num}
-                      onClick={() => setQuantity(num)}
-                      className={`flex-1 py-1.5 rounded-lg text-xs font-semibold font-mono border transition-all ${
-                        quantity === num
-                          ? 'bg-emerald-600 text-white border-emerald-500 shadow-md'
-                          : 'bg-slate-950 text-slate-300 border-slate-800 hover:border-slate-700'
-                      }`}
-                    >
-                      {num}
-                    </button>
-                  ))}
-                </div>
-              </div>
-
               <div>
                 <label className="block text-xs font-medium text-slate-300 mb-1">
                   {t.attendee.buyerName}
@@ -258,37 +281,20 @@ export const AttendeeView: React.FC = () => {
                   required
                   value={buyerDni}
                   onChange={(e) => setBuyerDni(e.target.value)}
-                  placeholder="Ej. 72849102"
+                  placeholder={t.attendee.dniPlaceholder}
                   className="w-full bg-slate-950 border border-slate-800 rounded-lg px-3 py-2 text-xs text-white font-mono focus:outline-none focus:border-emerald-500"
                 />
               </div>
 
-              <div>
-                <label className="block text-xs font-medium text-slate-300 mb-1">
-                  {t.attendee.voucherCode}
-                </label>
-                <input
-                  type="text"
-                  value={voucherCode}
-                  onChange={(e) => setVoucherCode(e.target.value)}
-                  className="w-full bg-slate-950 border border-slate-800 rounded-lg px-3 py-2 text-xs text-slate-300 font-mono focus:outline-none focus:border-emerald-500"
-                />
-              </div>
-
-              {/* Price Calculation Box */}
               <div className="bg-slate-950 p-3 rounded-xl border border-slate-800 space-y-1.5 text-xs">
                 <div className="flex justify-between text-slate-400">
-                  <span>Subtotal ({quantity}x {selectedTier})</span>
-                  <span>${(tiers.find((t) => t.id === selectedTier)?.price || 50) * quantity} USD</span>
-                </div>
-                <div className="flex justify-between text-emerald-400">
-                  <span>Convenio USIL (Voucher)</span>
-                  <span>-$0.00</span>
+                  <span>{selectedTier} × {quantity}</span>
+                  <span>${(tiers.find((tr) => tr.id === selectedTier)?.price || 50) * quantity} USD</span>
                 </div>
                 <div className="border-t border-slate-800 pt-1.5 flex justify-between font-bold text-white text-sm">
-                  <span>Total Transaccional</span>
+                  <span>Total</span>
                   <span className="text-emerald-400 font-mono">
-                    ${(tiers.find((t) => t.id === selectedTier)?.price || 50) * quantity} USD
+                    ${(tiers.find((tr) => tr.id === selectedTier)?.price || 50) * quantity} USD
                   </span>
                 </div>
               </div>
@@ -308,9 +314,20 @@ export const AttendeeView: React.FC = () => {
                 )}
               </button>
 
+              {purchaseError && (
+                <div className="p-3 rounded-lg bg-rose-500/20 border border-rose-500 text-rose-300 text-xs font-medium text-center">
+                  {purchaseError}
+                </div>
+              )}
+
               {purchaseSuccess && (
-                <div className="p-3 rounded-lg bg-emerald-500/20 border border-emerald-500 text-emerald-300 text-xs font-medium text-center animate-in zoom-in-95">
-                  🎉 {t.attendee.purchaseSuccessTitle}
+                <div className="p-3 rounded-lg bg-emerald-500/20 border border-emerald-500 text-emerald-300 text-xs font-medium text-center animate-in zoom-in-95 space-y-1">
+                  <p>🎉 {t.attendee.purchaseSuccessTitle}</p>
+                  {lastTransactionId && (
+                    <p className="font-mono text-[10px] text-emerald-400/70">
+                      Txn: {lastTransactionId}
+                    </p>
+                  )}
                 </div>
               )}
             </form>
@@ -331,84 +348,135 @@ export const AttendeeView: React.FC = () => {
                 onClick={() => setActiveSubTab('catalog')}
                 className="mt-4 px-4 py-2 rounded-xl bg-emerald-600 text-white text-xs font-semibold hover:bg-emerald-500 transition-all"
               >
-                Ir al Catálogo
+                {t.attendee.goToCatalog}
               </button>
             </div>
           ) : (
             <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
-              {userTickets.map((ticket) => (
-                <div
-                  key={ticket.id}
-                  className="bg-slate-900 border border-slate-800 rounded-2xl p-5 shadow-xl flex flex-col justify-between space-y-4"
-                >
-                  {/* Ticket Header & Status Pill */}
-                  <div>
-                    <div className="flex items-center justify-between mb-2">
-                      <span className="font-mono text-xs font-bold text-emerald-400 bg-emerald-500/10 px-2 py-0.5 rounded border border-emerald-500/20">
-                        {ticket.id}
-                      </span>
-                      <span
-                        className={`text-[10px] font-mono px-2 py-0.5 rounded-full font-bold ${
-                          ticket.status === 'VALID'
-                            ? 'bg-emerald-500/20 text-emerald-400 border border-emerald-500/30'
-                            : ticket.status === 'USED'
-                            ? 'bg-slate-700 text-slate-300'
-                            : 'bg-amber-500/20 text-amber-400 border border-amber-500/30'
-                        }`}
-                      >
-                        {ticket.status}
-                      </span>
+              {userTickets.map((ticket) => {
+                const isVoucherRedeemable = ticket.voucher && ticket.voucher.status === 'ISSUED';
+                return (
+                  <div
+                    key={ticket.id}
+                    className="bg-slate-900 border border-slate-800 rounded-2xl p-5 shadow-xl flex flex-col justify-between space-y-4"
+                  >
+                    <div>
+                      <div className="flex items-center justify-between mb-2">
+                        <span className="font-mono text-xs font-bold text-emerald-400 bg-emerald-500/10 px-2 py-0.5 rounded border border-emerald-500/20 truncate max-w-[180px]">
+                          {ticket.id}
+                        </span>
+                        <span
+                          className={`text-[10px] font-mono px-2 py-0.5 rounded-full font-bold ${
+                            ticket.status === 'VALID'
+                              ? 'bg-emerald-500/20 text-emerald-400 border border-emerald-500/30'
+                              : ticket.status === 'USED'
+                              ? 'bg-slate-700 text-slate-300'
+                              : ticket.status === 'TRANSFERRED'
+                              ? 'bg-amber-500/20 text-amber-400 border border-amber-500/30'
+                              : 'bg-rose-500/20 text-rose-400 border border-rose-500/30'
+                          }`}
+                        >
+                          {ticket.status}
+                        </span>
+                      </div>
+                      <h4 className="font-bold text-white text-sm">
+                        {ticket.eventTitle}
+                      </h4>
+                      <p className="text-xs text-slate-400 mt-0.5">
+                        {ticket.buyerName} • DNI: {ticket.buyerDni}
+                      </p>
+                      <p className="text-xs text-slate-500 mt-0.5">
+                        {t.attendee.tier}: <span className="text-emerald-400 font-semibold">{ticket.tier}</span> • ${ticket.price} USD
+                      </p>
                     </div>
-                    <h4 className="font-bold text-white text-sm">
-                      {ticket.eventTitle}
-                    </h4>
-                    <p className="text-xs text-slate-400 mt-0.5">
-                      {ticket.buyerName} • DNI: {ticket.buyerDni}
-                    </p>
+
+                    {ticket.status === 'VALID' ? (
+                      <DynamicQrCode
+                        ticketId={ticket.id}
+                        qrToken={ticket.qrToken}
+                        tier={ticket.tier}
+                        expiresInSeconds={ticket.expiresInSeconds}
+                      />
+                    ) : (
+                      <div className="bg-slate-950 p-6 rounded-xl border border-slate-800 text-center">
+                        <p className="text-xs font-bold text-slate-400 uppercase">
+                          {ticket.status === 'USED'
+                            ? t.attendee.ticketUsed
+                            : t.attendee.ticketTransferred}
+                        </p>
+                        <p className="text-[11px] text-slate-500 mt-1">
+                          {ticket.status === 'USED'
+                            ? t.attendee.ticketUsedDesc
+                            : t.attendee.ticketTransferredDesc}
+                        </p>
+                      </div>
+                    )}
+
+                    {/* Voucher Redemption Section */}
+                    {ticket.voucher && (
+                      <div className="p-3 rounded-xl bg-slate-950 border border-slate-800 space-y-2">
+                        <div className="flex items-center gap-2 text-xs">
+                          <Gift className="w-4 h-4 text-purple-400" />
+                          <span className="font-semibold text-white">{t.attendee.voucherTitle}</span>
+                        </div>
+                        <div className="flex items-center justify-between gap-2">
+                          <div className="flex items-center gap-2 min-w-0">
+                            <Tag className="w-3.5 h-3.5 text-slate-400 shrink-0" />
+                            <span className="text-xs text-slate-300 font-mono truncate">
+                              {getVoucherLabel(ticket.voucher.type)}
+                            </span>
+                          </div>
+                          <span
+                            className={`text-[10px] font-mono px-2 py-0.5 rounded-full font-bold shrink-0 ${
+                              ticket.voucher.status === 'ISSUED'
+                                ? 'bg-purple-500/20 text-purple-400 border border-purple-500/30'
+                                : 'bg-slate-700 text-slate-400'
+                            }`}
+                          >
+                            {ticket.voucher.status}
+                          </span>
+                        </div>
+                        {isVoucherRedeemable && (
+                          <button
+                            onClick={() => handleRedeemVoucher(ticket.id, ticket.voucher!.id)}
+                            disabled={redeemingVoucherId === ticket.voucher.id}
+                            className="w-full py-2 px-3 rounded-lg bg-purple-600 hover:bg-purple-500 text-white text-xs font-semibold transition-all disabled:opacity-50 flex items-center justify-center gap-1.5"
+                          >
+                            <Gift className="w-3.5 h-3.5" />
+                            {redeemingVoucherId === ticket.voucher.id
+                              ? t.attendee.redeemingVoucher
+                              : t.attendee.redeemVoucher}
+                          </button>
+                        )}
+                        {ticket.voucher.status === 'REDEEMED' && (
+                          <p className="text-[10px] text-emerald-400 font-mono">
+                            ✓ {t.attendee.voucherRedeemed}
+                          </p>
+                        )}
+                      </div>
+                    )}
+
+                    {/* Actions (Resale / Transfer) */}
+                    {ticket.status === 'VALID' && (
+                      <div className="pt-2 border-t border-slate-800">
+                        <button
+                          onClick={() => handleOpenResale(ticket)}
+                          className="w-full flex items-center justify-center gap-1.5 py-2 px-3 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs font-medium transition-all"
+                        >
+                          <ArrowRightLeft className="w-3.5 h-3.5 text-amber-400" />
+                          <span>{t.attendee.resellButton}</span>
+                        </button>
+                      </div>
+                    )}
                   </div>
-
-                  {/* Dynamic QR Code Renderer */}
-                  {ticket.status === 'VALID' ? (
-                    <DynamicQrCode
-                      ticketId={ticket.id}
-                      qrHash={ticket.qrHash}
-                      tier={ticket.tier}
-                    />
-                  ) : (
-                    <div className="bg-slate-950 p-6 rounded-xl border border-slate-800 text-center">
-                      <p className="text-xs font-bold text-slate-400 uppercase">
-                        {ticket.status === 'USED'
-                          ? 'ENTRADA YA CANJEADA'
-                          : 'EN POOL DE REVENTA SEGURA'}
-                      </p>
-                      <p className="text-[11px] text-slate-500 mt-1">
-                        {ticket.status === 'USED'
-                          ? 'Registrado en torniquete de acceso.'
-                          : 'El código QR original ha sido revocado.'}
-                      </p>
-                    </div>
-                  )}
-
-                  {/* Actions (Resale / Transfer) */}
-                  {ticket.status === 'VALID' && (
-                    <div className="pt-2 border-t border-slate-800">
-                      <button
-                        onClick={() => handleOpenResale(ticket)}
-                        className="w-full flex items-center justify-center gap-1.5 py-2 px-3 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs font-medium transition-all"
-                      >
-                        <ArrowRightLeft className="w-3.5 h-3.5 text-amber-400" />
-                        <span>{t.attendee.resellButton}</span>
-                      </button>
-                    </div>
-                  )}
-                </div>
-              ))}
+                );
+              })}
             </div>
           )}
         </div>
       )}
 
-      {/* Resale Modal */}
+      {/* Resale Modal (Atomic Transfer) */}
       {resellingTicket && (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/80 backdrop-blur-sm">
           <div className="bg-slate-900 border border-slate-800 rounded-2xl p-6 max-w-md w-full shadow-2xl">
@@ -422,20 +490,44 @@ export const AttendeeView: React.FC = () => {
 
             <div className="bg-slate-950 p-3 rounded-xl border border-slate-800 text-xs space-y-2 mb-4">
               <div className="flex justify-between text-slate-300">
-                <span>Entrada:</span>
-                <span className="font-mono text-emerald-400 font-bold">{resellingTicket.id}</span>
+                <span>{t.attendee.ticketLabel}:</span>
+                <span className="font-mono text-emerald-400 font-bold truncate max-w-[200px]">{resellingTicket.id}</span>
               </div>
               <div className="flex justify-between text-slate-300">
-                <span>Precio Original:</span>
+                <span>{t.attendee.originalPrice}:</span>
                 <span>${resellingTicket.price} USD</span>
               </div>
               <div className="flex justify-between text-slate-300">
-                <span>Precio Máximo Permitido (110%):</span>
+                <span>{t.attendee.maxAllowedPrice} (110%):</span>
                 <span className="text-amber-400 font-mono">${Math.round(resellingTicket.price * 1.1)} USD</span>
               </div>
             </div>
 
             <div className="space-y-3 mb-5">
+              <div>
+                <label className="block text-xs font-medium text-slate-300 mb-1">
+                  {t.attendee.newOwnerId}
+                </label>
+                <input
+                  type="text"
+                  value={newOwnerId}
+                  onChange={(e) => setNewOwnerId(e.target.value)}
+                  placeholder="usr_buyer_99"
+                  className="w-full bg-slate-950 border border-slate-800 rounded-lg px-3 py-2 text-xs text-white font-mono focus:outline-none focus:border-emerald-500"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-medium text-slate-300 mb-1">
+                  {t.attendee.newNationalId}
+                </label>
+                <input
+                  type="text"
+                  value={newNationalId}
+                  onChange={(e) => setNewNationalId(e.target.value)}
+                  placeholder="88776655"
+                  className="w-full bg-slate-950 border border-slate-800 rounded-lg px-3 py-2 text-xs text-white font-mono focus:outline-none focus:border-emerald-500"
+                />
+              </div>
               <div>
                 <label className="block text-xs font-medium text-slate-300 mb-1">
                   {t.attendee.resalePrice}
