@@ -28,6 +28,7 @@
 | **Semana 1** | 2026-10-29 | Configuración del monorepo, Bun/Hono, Clean Architecture, i18n; Argon2id, JWT, Azure SAS; Optimistic Locking; contrato de QR y EventBus | `2f8c7ab`, `e854291`, `f4df159`, `809b8ab`, `64d678c` | Fases 1–3 completas; Fases 4–5 con contratos y servicios base, pendientes de rutas y pruebas |
 | **Semana 2** | 2026-10-30 | Agente raíz de IA, adaptador Vertex AI con mock, stub YOLO y ruta `/api/v1/assistant` | `7069f6e`, `f1a6401` | Fase 6 con degradación controlada; pendiente inferencia real y pruebas dedicadas |
 | **Semana 3** | 2026-11-05 | Consolidación de estado técnico, resolución de dependencias (`bun install`), normalización de rutas en `index.ts`, documentación de ADR-008 a ADR-011 y actualización de trazabilidad | Registrado y sincronizado | Suite 13 pass / 0 fail; build y servidor en puerto 4000 verificados |
+| **Semana 4** | 2026-11-26 | **Agente 2 (Frontend UI/UX):** Implementación de `apps/frontend` para la Demo Técnica en vivo (React 18 + Vite + Tailwind + Zustand). Vistas de Asistente (catálogo, DNI/voucher, QR rotativo 30s, reventa), Staff de Puerta (lector check-in y detección de fraude/duplicados) y Organizador (telemetría de aforo en vivo y alertas de saturación). Motor i18n nativo ES/EN, SSO demo y cliente HTTP/WS con fallback resiliente. | Archivos en `apps/frontend/`, ADR-012 | 12 pass frontend en `bun test` (suite monorepo: 38 pass / 0 fail), build completado en 7.6s |
 
 **Horas dedicadas por semana:** por registrar.
 
@@ -38,8 +39,8 @@
 - **Esquema Relacional PostgreSQL:** `apps/backend/src/infrastructure/database/schema.sql` con claves primarias UUID, restricciones `CHECK` para aforo/inventario y columnas `version` para OCC.
 - **Caso de Uso Compra:** `purchaseTicketUseCase.ts` implementa control de concurrencia optimista con reintentos y jitter.
 - **Prevención de Sobreventa:** 10 peticiones simultáneas sobre 5 entradas producen exactamente 5 compras exitosas y 5 rechazos deterministas.
-- **Verificación local (2026-11-05):**
-  - `bun test`: **13 pass, 0 fail, 31 expect()**.
-  - `bun build src/index.ts`: compila correctamente.
-  - Servidor en `http://localhost:4000`: `/health` responde 200 y `POST /api/v1/assistant` responde con datos o mock de Vertex AI.
-- **Documentación:** ADR-001 a ADR-011 registrados en `Bitacora.md`.
+- **Verificación local (2026-11-26):**
+  - `bun test` (Monorepo): **38 pass, 0 fail, 131 expect()** (26 backend + 12 frontend).
+  - `bun run build` (`apps/frontend`): compila satisfactoriamente en ~7.6s generando assets estáticos optimizados.
+  - Interfaz 100% responsive, multilenguaje nativo ES/EN sin APIs externas y selector rápido de roles (Attendee, Staff, Organizer) para evaluación en vivo de 5 minutos.
+- **Documentación:** ADR-001 a ADR-012 registrados en `Bitacora.md`.

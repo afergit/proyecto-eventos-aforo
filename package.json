@@ -10,7 +10,10 @@
     "dev:backend": "bun --cwd apps/backend dev",
     "dev:frontend": "bun --cwd apps/frontend dev",
     "test:backend": "bun --cwd apps/backend test",
-    "build": "bun --cwd apps/backend build && bun --cwd apps/frontend build"
+    "test:frontend": "bun --cwd apps/frontend test",
+    "test": "bun --cwd apps/backend test && bun --cwd apps/frontend test",
+    "build:frontend": "bun --cwd apps/frontend build",
+    "build": "bun --cwd apps/frontend build"
   },
   "devDependencies": {
     "typescript": "^5.7.0"
