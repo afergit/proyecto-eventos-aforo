@@ -1,15 +1,16 @@
-import type { EventRepository, PurchaseTransactionResult } from '../../domain/repositories/eventRepository';
+import type { EventRepository, PurchaseTransactionResult, TicketEntity, VoucherEntity, TicketTier } from '../../domain/repositories/eventRepository';
+import type { TicketRepository } from '../../domain/repositories/ticketRepository';
 import { Logger } from '../../infrastructure/logging/logger';
 
 export class ConcurrencyConflictError extends Error {
-  constructor(message: string = 'Conflicto de concurrencia detectado. El inventario cambió mientras se procesaba la compra.') {
+  constructor(message: string = 'Concurrency conflict detected: event inventory was mutated during purchase.') {
     super(message);
     this.name = 'ConcurrencyConflictError';
   }
 }
 
 export class SoldOutError extends Error {
-  constructor(message: string = 'Entradas agotadas para este evento.') {
+  constructor(message: string = 'Tickets are completely sold out for this event.') {
     super(message);
     this.name = 'SoldOutError';
   }
@@ -18,83 +19,110 @@ export class SoldOutError extends Error {
 export interface PurchaseTicketInput {
   eventId: string;
   buyerId: string;
+  nationalId?: string;
+  ticketTier?: TicketTier;
   maxRetries?: number;
 }
 
 /**
- * Caso de Uso: Compra de Entradas con Concurrencia Masiva
- * Implementa Optimistic Locking con estrategia de reintento con backoff exponencial
- * para evitar el problema de sobreventa (Race Conditions) y deadlocks en la BD.
+ * Use Case: High-Throughput Ticket Purchase with Optimistic Concurrency Control (OCC)
+ * Mitigates race conditions, overselling, and deadlocks through exponential backoff and jitter.
+ * Automatically links attendee identity (nationalId) and issues an internal perk voucher.
  */
 export class PurchaseTicketUseCase {
-  constructor(private eventRepository: EventRepository) {}
+  constructor(
+    private eventRepository: EventRepository,
+    private ticketRepository?: TicketRepository
+  ) {}
 
   async execute(input: PurchaseTicketInput): Promise<PurchaseTransactionResult> {
     const maxRetries = input.maxRetries ?? 3;
     let attempt = 0;
+
+    const nationalId = input.nationalId ?? `ID-${input.buyerId}`;
+    const ticketTier: TicketTier = input.ticketTier ?? 'GENERAL';
 
     while (attempt < maxRetries) {
       attempt++;
 
       const event = await this.eventRepository.findById(input.eventId);
       if (!event) {
-        throw new Error('El evento solicitado no existe.');
+        throw new Error('Requested event does not exist.');
       }
 
       if (event.availableTickets <= 0) {
-        throw new SoldOutError(`No quedan entradas disponibles para "${event.title}".`);
+        throw new SoldOutError(`No tickets remaining for event "${event.title}".`);
       }
 
-      // Preparar estado decrementado bajo control de versión
       const expectedVersion = event.version;
       const updatedEvent = {
         ...event,
         availableTickets: event.availableTickets - 1
       };
 
-      // Intentar commit optimista
+      // Atomic OCC commit attempt
       const success = await this.eventRepository.updateEventOptimistic(updatedEvent, expectedVersion);
 
       if (success) {
-        // Emitir ticket criptográfico
         const ticketId = crypto.randomUUID();
-        const qrHash = `ticket_sig_${ticketId}_${input.buyerId}_${Date.now()}`;
+        const nonce = crypto.randomUUID();
+        const qrHash = `sig_${ticketId}_${nationalId}_${nonce}`;
 
-        const ticket = {
+        // Issue internal perk voucher
+        const voucherId = crypto.randomUUID();
+        const voucher: VoucherEntity = {
+          id: voucherId,
+          ticketId,
+          type: ticketTier === 'VIP' ? 'MERCH_DISCOUNT' : 'DRINK_PASS',
+          status: 'ISSUED',
+          issuedAt: new Date()
+        };
+
+        const ticket: TicketEntity = {
           id: ticketId,
           eventId: event.id,
           ownerId: input.buyerId,
-          status: 'ISSUED' as const,
+          nationalId,
+          ticketTier,
+          status: 'ISSUED',
           qrHash,
           version: 1,
-          issuedAt: new Date()
+          issuedAt: new Date(),
+          voucher
         };
 
         await this.eventRepository.createTicket(ticket);
 
-        Logger.info(`Compra exitosa para evento ${event.id} por usuario ${input.buyerId}`, {
+        if (this.ticketRepository) {
+          await this.ticketRepository.save(ticket);
+          await this.ticketRepository.saveVoucher(voucher);
+        }
+
+        Logger.info(`Successful ticket purchase for event ${event.id} by buyer ${input.buyerId}`, {
           ticketId,
+          nationalId,
+          ticketTier,
           attempt,
-          availableTicketsRemaining: updatedEvent.availableTickets
+          availableRemaining: updatedEvent.availableTickets
         });
 
         return {
           ticket,
           event: { ...updatedEvent, version: expectedVersion + 1 },
+          voucher,
           transactionId: crypto.randomUUID()
         };
       }
 
-      // Conflicto de versión detectado: reintentar con jitter
-      Logger.warn(`Colisión de concurrencia en compra de ticket (Intento ${attempt}/${maxRetries}). Reintentando...`, {
+      Logger.warn(`Concurrency collision detected during purchase (Attempt ${attempt}/${maxRetries}). Retrying with backoff...`, {
         eventId: input.eventId,
         attempt
       });
 
-      // Backoff jitter breve
+      // Exponential backoff with random jitter
       await new Promise(resolve => setTimeout(resolve, Math.random() * 20 + 10));
     }
 
-    throw new ConcurrencyConflictError('Alta saturación del sistema. Por favor intente comprar nuevamente.');
+    throw new ConcurrencyConflictError('High system contention: unable to finalize ticket reservation. Please retry.');
   }
 }

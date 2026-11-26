@@ -1,4 +1,4 @@
-import type { EventEntity, TicketEntity } from './eventRepository';
+import type { TicketEntity, VoucherEntity } from './eventRepository';
 
 export interface ResaleResult {
   revokedTicket: TicketEntity;
@@ -9,12 +9,11 @@ export interface ResaleResult {
 export interface TicketRepository {
   findById(id: string): Promise<TicketEntity | null>;
   findByQrHash(qrHash: string): Promise<TicketEntity | null>;
+  findByEventAndNationalId(eventId: string, nationalId: string): Promise<TicketEntity | null>;
   save(ticket: TicketEntity): Promise<void>;
-  /**
-   * Ejecución atómica de reventa:
-   * 1. Invalida y revoca el ticket del vendedor (status = 'TRANSFERRED')
-   * 2. Emite un nuevo ticket con QR criptográfico único para el comprador
-   * Garantiza que el ticket original quede inservible permanentemente.
-   */
+  updateTicketOptimistic(ticket: TicketEntity, expectedVersion: number): Promise<boolean>;
   transferTicketAtomic(sellerTicketId: string, newTicket: TicketEntity): Promise<ResaleResult>;
+  findVoucherById(voucherId: string): Promise<VoucherEntity | null>;
+  saveVoucher(voucher: VoucherEntity): Promise<void>;
+  redeemVoucher(voucherId: string): Promise<VoucherEntity>;
 }

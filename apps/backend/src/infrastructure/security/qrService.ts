@@ -1,38 +1,53 @@
-import { JwtService, type TokenClaims } from '../security/jwtService';
+import { JwtService } from '../security/jwtService';
+
+export interface QRClaims {
+  sub: string; // ticketId
+  ticketId: string;
+  eventId: string;
+  ownerId: string;
+  nationalId: string;
+  nonce: string;
+  exp: number;
+  iat?: number;
+}
+
+export interface GenerateQRInput {
+  ticketId: string;
+  eventId: string;
+  ownerId: string;
+  nationalId: string;
+  expiresInSeconds?: number;
+}
 
 /**
- * Servicio de generación y validación de códigos QR dinámicos.
- * Cada QR es un token JWT firmado que incluye:
- *   - ticketId (sub)
- *   - eventId (aud)
- *   - exp (tiempo de vida, por defecto 5 minutos para check‑in)
- *   - iat (issued at)
- *   - nonce aleatorio para evitar reproducción de tokens idénticos.
- *
- * En la fase 5, el cliente escaneará este QR y el backend validará la firma
- * y la expiración antes de marcar la entrada como "USED".
+ * Service for generating and validating ephemeral, signed dynamic QR codes.
+ * Implements anti-replay protection with UUID nonce and short TTL (5 min).
  */
 export class QRService {
   /**
-   * Genera un QR (JWT) con expiración configurable.
-   * @param ticketId UUID del ticket que se está validando.
-   * @param eventId UUID del evento asociado (usado como "aud" en el JWT).
-   * @param expiresInSeconds tiempo de vida del QR en segundos (por defecto 300).
+   * Generates a signed QR JWT token with identity linkage and nonce.
    */
-  static async generateQR(ticketId: string, eventId: string, expiresInSeconds: number = 300): Promise<string> {
+  static async generateQR(input: GenerateQRInput): Promise<string> {
+    const nonce = crypto.randomUUID();
     const claims = {
-      sub: ticketId,
-      aud: eventId,
-      nonce: crypto.randomUUID()
-    } as const;
-    return await JwtService.generateToken(claims, expiresInSeconds);
+      sub: input.ticketId,
+      ticketId: input.ticketId,
+      eventId: input.eventId,
+      ownerId: input.ownerId,
+      nationalId: input.nationalId,
+      nonce
+    };
+    return await JwtService.generateToken(claims as any, input.expiresInSeconds ?? 300);
   }
 
   /**
-   * Verifica la integridad y expiración del QR.
-   * Devuelve los claims en caso de éxito o lanza error.
+   * Verifies cryptographic integrity, non-tampering, and expiration of the QR token.
    */
-  static async verifyQR(qrToken: string): Promise<TokenClaims> {
-    return await JwtService.verifyToken(qrToken);
+  static async verifyQR(qrToken: string): Promise<QRClaims> {
+    const claims = await JwtService.verifyToken(qrToken);
+    if (!claims.ticketId || !claims.eventId || !claims.nationalId || !claims.nonce) {
+      throw new Error('Invalid QR claims: missing mandatory cryptographic fields');
+    }
+    return claims as unknown as QRClaims;
   }
 }
