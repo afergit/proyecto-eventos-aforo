@@ -271,31 +271,31 @@ Implementar un canal de telemetría bidireccional:
 
 ---
 
-## ADR-012: Arquitectura Frontend React/Vite, Zustand y Capa de Fallback Resiliente para Demo Técnica en Vivo
+## ADR-014: Arquitectura Frontend React/Vite, Zustand, QR Real y Fallback Resiliente para Demo Técnica
 - **Estado:** Aceptado
 - **Fecha:** 2026-11-26
 - **Decisores:** Agente 2 (Ingeniero Frontend & UI/UX) • TICS316
 - **Evidencia:** `apps/frontend/src`, `apps/frontend/tests/`, `apps/frontend/vite.config.ts`
 
 ### Contexto
-La Demostración Técnica en vivo representa el 30% de la evaluación del curso y dispone de un tiempo estricto máximo de 5 minutos (sin diapositivas). Se requiere una aplicación web ultrarrápida, 100% responsive, con soporte multilenguaje a medida sin APIs externas, cambio de roles instantáneo y resiliencia ante cortes o integración asíncrona del backend del Agente 1.
+La Demostración Técnica en vivo representa el 30% de la evaluación del curso y dispone de un tiempo estricto máximo de 5 minutos (sin diapositivas). Se requiere una aplicación web ultrarrápida, 100% responsive, con soporte multilenguaje a medida sin APIs externas, cambio de roles instantáneo, renderizado de QR real desde el JWT firmado por el backend (300s), consumo exacto de endpoints (`purchase`, `qr`, `resell`, `redeem`, `tickets/check-in`, `assistant`, WebSocket telemetry) y resiliencia ante cortes.
 
 ### Decisión
 1. Adoptar **Vite + React 18 + Tailwind CSS** para compilar y servir el frontend en `apps/frontend`:
-   - Arranque en local en <200ms y build en <8 segundos con Bun (`bun run build`).
+   - Arranque en local rápido y build optimizado con Bun (`bun run build`).
    - Cero fricción de hidratación SSR y compatibilidad total en Windows.
 2. Utilizar **Zustand** como gestor de estado desacoplado:
    - `useI18nStore`: diccionario bilingüe (ES/EN) con tipado estricto y cero dependencias de Google Translate u otras APIs externas.
-   - `useAuthStore`: flujo SSO con JWT, soporte para modo demo y selector rápido de roles (Attendee, Gate Staff, Organizer, Admin) para evaluar sin introducir contraseñas manualmente.
-   - `useEventStore`: control de compras con concurrencia optimista, rotación automática del QR dinámico (30s) con cálculo determinista de hash criptográfico y simulación de accesos/aforo.
+   - `useAuthStore`: login tradicional (`POST /api/v1/auth/login`), SSO (`POST /api/v1/auth/sso`), persistencia JWT en `ApiClient` y selector rápido de roles demo (`ATTENDEE`, `STAFF`, `ORGANIZER`, `ADMIN`).
+   - `useEventStore`: compra OCC con emisión de voucher interno (`ISSUED -> REDEEMED`), renderizado de QR real mediante `qrcode.react` con cuenta regresiva de 300s y copia del `qrToken`, reventa atómica (`TRANSFERRED`), validación en puerta (`POST /api/v1/tickets/check-in`, manejo de `409 DOUBLE_ENTRY_VIOLATION`) y telemetría de aforo en vivo + widget Asistente IA (`POST /api/v1/assistant`).
 3. Centralizar las llamadas HTTP y WebSockets en `ApiClient` y `TelemetryWebSocketClient`:
-   - Conexión primaria al backend en `http://localhost:4000` (`VITE_API_URL`).
-   - Fallback automático y transparente a emulación determinista si el backend está offline o en reinicio, garantizando que la demo técnica de 5 minutos nunca falle.
+   - Conexión primaria al backend en `http://localhost:4000` (`VITE_API_URL`) con HTTP fallback (`GET /api/v1/events/evt_demo_fest_2026/telemetry`).
+   - Fallback automático y transparente a emulación determinista si el backend está offline, garantizando que la demo técnica de 5 minutos nunca falle.
 
 ### Consecuencias
 - **Positivas:**
-  - Las 3 vistas principales (Asistente con QR rotativo, Staff de Puerta con detección de fraude y Organizador con aforo en tiempo real) se pueden evaluar sin recargar la página.
+  - Las 3 vistas principales (Asistente con QR real y vouchers/reventa, Staff de Puerta con check-in por `qrToken` y Organizador con telemetría WS + Asistente IA) operan integradas con el backend real o en modo simulación offline.
   - 100% responsive para móviles y pantallas de escritorio.
-  - Cobertura de pruebas unitarias automatizadas con `bun test` ejecutada en menos de 100ms.
+  - Cobertura de pruebas unitarias automatizadas con `bun test` (15 tests frontend, 0 fail) y verificación estricta `tsc --noEmit`.
 - **Trade-offs:**
   - Se debe configurar la variable de entorno `VITE_API_URL` si el backend se expone en un host o puerto distinto a `localhost:4000`.
